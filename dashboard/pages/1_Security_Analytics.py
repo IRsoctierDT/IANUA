@@ -4,17 +4,28 @@
 
 Local-first, read-only and deliberately explicit about missing or stale feeds.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-
-from dashboard.analytics_access import authorized, classification, identity_from_streamlit
-from dashboard.analytics_governance import METRIC_DEFINITIONS, quality_report, risk_score
 
 import streamlit as st
 
-from dashboard.live_analytics import domain_counts, load_events, load_snapshot, numeric_counts
+from dashboard.analytics_access import authorized, classification, identity_from_streamlit
+from dashboard.analytics_governance import (
+    METRIC_DEFINITIONS,
+    REQUIRED,
+    quality_report,
+    risk_score,
+)
+from dashboard.live_analytics import (
+    MAX_EVENTS,
+    domain_counts,
+    load_events,
+    load_snapshot,
+    numeric_counts,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 st.set_page_config(page_title="IANUA | Security Analytics", layout="wide")
@@ -35,6 +46,10 @@ if data_class == "synthetic":
 else:
     st.caption(f"Authenticated analytics role for {user_email}; classification: {data_class}")
 
+
+def _required(dataset: str) -> str:
+    """Caption listing the columns the quality gate requires, from the one definition."""
+    return "Required CSV columns: " + ", ".join(sorted(REQUIRED[dataset])) + "."
 
 
 def _chart(rows: list[dict[str, str]], column: str, title: str) -> None:
@@ -57,61 +72,92 @@ def refresh() -> None:
     vulnerabilities, vuln_status = load_snapshot(ROOT, "vulnerabilities")
     pci, pci_status = load_snapshot(ROOT, "pci")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     snapshots = {"phishing": phishing, "vulnerabilities": vulnerabilities, "pci": pci}
     problems = {name: quality_report(name, rows, now=now) for name, rows in snapshots.items()}
-    tabs = st.tabs(["SOC telemetry", "Phishing audit", "Vulnerability risk", "PCI DSS evidence", "Data quality"])
+    tabs = st.tabs(
+        [
+            "SOC telemetry",
+            "Phishing audit",
+            "Vulnerability risk",
+            "PCI DSS evidence",
+            "Data quality",
+        ]
+    )
     with tabs[0]:
-        st.write(f"**Source:** {soc_status} · **Rows:** {len(soc)} (maximum 500)")
+        st.write(f"**Source:** {soc_status} · **Rows:** {len(soc)} (maximum {MAX_EVENTS})")
         if soc:
             st.bar_chart(domain_counts(soc))
             st.caption("Counts represent a bounded recent-event sample, not incident totals.")
-            st.dataframe(soc, hide_index=True, use_container_width=True)
+            st.dataframe(soc, hide_index=True, width="stretch")
         else:
-            st.info("No verified live events available. Check the configured collector and event store.")
+            st.info(
+                "No verified live events available. Check the configured collector and event store."
+            )
     with tabs[1]:
         st.write(f"**Source:** {phishing_status}")
-        st.caption("Required CSV: department, month, clicks, source_timestamp, data_owner.")
+        st.caption(_required("phishing"))
         if problems["phishing"]:
             st.error("Phishing source failed validation; metrics suppressed.")
         else:
             st.metric("Recorded clicks", sum(int(row["clicks"]) for row in phishing))
             _chart(phishing, "department", "Records by department")
         if phishing:
-            st.dataframe(phishing, hide_index=True, use_container_width=True)
+            st.dataframe(phishing, hide_index=True, width="stretch")
             st.warning("Record counts are not click rates; provide delivered-message denominators.")
     with tabs[2]:
         st.write(f"**Source:** {vuln_status}")
-        st.caption("Required CSV: asset_id, cvss, exploitability, exposure, asset_criticality, pci_scope, status, source_timestamp.")
+        st.caption(_required("vulnerabilities"))
         if problems["vulnerabilities"]:
             st.error("Vulnerability source failed validation; metrics suppressed.")
         else:
-            scored = [{**row, "contextual_risk": risk_score(row)} for row in vulnerabilities]
-            st.metric("Open findings", sum(row["status"] in {"open", "in_progress"} for row in scored))
-            st.dataframe(sorted(scored, key=lambda row: row["contextual_risk"], reverse=True),
-                         hide_index=True, use_container_width=True)
+            ranked = sorted(
+                ((risk_score(row), row) for row in vulnerabilities),
+                key=lambda pair: pair[0],
+                reverse=True,
+            )
+            st.metric(
+                "Open findings",
+                sum(row["status"] in {"open", "in_progress"} for row in vulnerabilities),
+            )
+            st.dataframe(
+                [{**row, "contextual_risk": score} for score, row in ranked],
+                hide_index=True,
+                width="stretch",
+            )
             _chart(vulnerabilities, "status", "Findings by remediation status")
+        if vulnerabilities and problems["vulnerabilities"]:
+            # Unscored rows only when validation failed, for diagnosis; a valid
+            # snapshot is already shown above with its contextual score.
+            st.dataframe(vulnerabilities, hide_index=True, width="stretch")
         if vulnerabilities:
-            st.dataframe(vulnerabilities, hide_index=True, use_container_width=True)
-            st.warning("CVSS alone is not risk. Contextual prioritization requires validated inputs.")
+            st.warning(
+                "CVSS alone is not risk. Contextual prioritization requires validated inputs."
+            )
     with tabs[3]:
         st.write(f"**Source:** {pci_status}")
-        st.caption("Required CSV: requirement, evidence_id, test_procedure, owner, ticket, status, source_timestamp.")
+        st.caption(_required("pci"))
         if problems["pci"]:
             st.error("PCI evidence source failed validation; metrics suppressed.")
         else:
             _chart(pci, "status", "Evidence records by status")
         if pci:
-            st.dataframe(pci, hide_index=True, use_container_width=True)
-        st.warning("This is evidence tracking, not a PCI DSS v4.0.1 assessment or compliance attestation.")
+            st.dataframe(pci, hide_index=True, width="stretch")
+        st.warning(
+            "This is evidence tracking, not a PCI DSS v4.0.1 assessment or compliance attestation."
+        )
     with tabs[4]:
         st.subheader("Data dictionary and metric definitions")
         st.json(METRIC_DEFINITIONS)
         for name, errors in problems.items():
-            st.write(f"**{name}:** " + ("validation passed" if not errors else f"{len(errors)} issue(s)"))
+            st.write(
+                f"**{name}:** " + ("validation passed" if not errors else f"{len(errors)} issue(s)")
+            )
             if errors:
                 st.error("; ".join(errors[:10]))
-        st.caption("Every snapshot must provide source timestamp, reporting period, owner and source system.")
+        st.caption(
+            "Every snapshot must provide source timestamp, reporting period, owner and source system."
+        )
 
 
 refresh()

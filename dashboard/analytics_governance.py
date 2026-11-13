@@ -4,24 +4,64 @@
 
 No I/O, credentials, or source mutation. Never treat missing evidence as passing.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any
+import re
+from datetime import UTC, datetime
 
 REQUIRED: dict[str, frozenset[str]] = {
-    "phishing": frozenset({"department", "month", "clicks", "source_timestamp", "data_owner",
-                           "reporting_period_start", "reporting_period_end", "source_system"}),
-    "vulnerabilities": frozenset({"asset_id", "cvss", "exploitability", "exposure",
-                                  "asset_criticality", "pci_scope", "status",
-                                  "source_timestamp", "data_owner", "reporting_period_start",
-                                  "reporting_period_end", "source_system"}),
-    "pci": frozenset({"requirement", "evidence_id", "test_procedure", "owner", "ticket",
-                       "status", "source_timestamp", "data_owner",
-                       "reporting_period_start", "reporting_period_end", "source_system"}),
+    "phishing": frozenset(
+        {
+            "department",
+            "month",
+            "clicks",
+            "source_timestamp",
+            "data_owner",
+            "reporting_period_start",
+            "reporting_period_end",
+            "source_system",
+        }
+    ),
+    "vulnerabilities": frozenset(
+        {
+            "asset_id",
+            "cvss",
+            "exploitability",
+            "exposure",
+            "asset_criticality",
+            "pci_scope",
+            "status",
+            "source_timestamp",
+            "data_owner",
+            "reporting_period_start",
+            "reporting_period_end",
+            "source_system",
+        }
+    ),
+    "pci": frozenset(
+        {
+            "requirement",
+            "evidence_id",
+            "test_procedure",
+            "owner",
+            "ticket",
+            "status",
+            "source_timestamp",
+            "data_owner",
+            "reporting_period_start",
+            "reporting_period_end",
+            "source_system",
+        }
+    ),
 }
 VALID_PCI = frozenset({"not_assessed", "in_progress", "tested_pass", "tested_fail"})
 VALID_VULN = frozenset({"open", "in_progress", "remediated", "accepted"})
+#: A principal requirement 1-12 with up to three numeric sub-levels: ``8``,
+#: ``8.3``, ``8.3.1`` and ``12.10.1`` match. The whole value must match, so a
+#: suffix such as ``8.x`` or ``8.3.1 extra`` is refused rather than accepted on
+#: its prefix. Appendix identifiers (``A1.1.1``) are not accepted.
+PCI_REQUIREMENT = re.compile(r"(?:[1-9]|1[0-2])(?:\.[0-9]{1,2}){0,3}")
 
 
 def _utc(value: str) -> datetime:
@@ -29,7 +69,7 @@ def _utc(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("timestamp requires timezone")
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 
 def risk_score(row: dict[str, str]) -> float:
@@ -50,13 +90,18 @@ def risk_score(row: dict[str, str]) -> float:
     if scope not in {"true", "false"}:
         raise ValueError("PCI scope must be true or false")
     return round(
-        35 * cvss / 10 + 25 * exploit / 4 + 15 * exposure / 3
-        + 15 * criticality / 4 + (10 if scope == "true" else 0), 1
+        35 * cvss / 10
+        + 25 * exploit / 4
+        + 15 * exposure / 3
+        + 15 * criticality / 4
+        + (10 if scope == "true" else 0),
+        1,
     )
 
 
-def quality_report(dataset: str, rows: list[dict[str, str]], *, now: datetime,
-                   freshness_hours: float = 24) -> list[str]:
+def quality_report(
+    dataset: str, rows: list[dict[str, str]], *, now: datetime, freshness_hours: float = 24
+) -> list[str]:
     """Return validation errors; an empty result means checks passed, not compliance."""
     if dataset not in REQUIRED:
         raise ValueError("unknown dataset")
@@ -66,9 +111,11 @@ def quality_report(dataset: str, rows: list[dict[str, str]], *, now: datetime,
         raise ValueError("now must be timezone-aware")
     problems: list[str] = []
     seen: set[tuple[str, ...]] = set()
-    identity = {"phishing": ("department", "month"),
-                "vulnerabilities": ("asset_id", "cvss"),
-                "pci": ("requirement", "evidence_id")}[dataset]
+    identity = {
+        "phishing": ("department", "month"),
+        "vulnerabilities": ("asset_id", "cvss"),
+        "pci": ("requirement", "evidence_id"),
+    }[dataset]
     for index, row in enumerate(rows, 1):
         missing = sorted(REQUIRED[dataset] - row.keys())
         if missing:
@@ -83,9 +130,9 @@ def quality_report(dataset: str, rows: list[dict[str, str]], *, now: datetime,
         seen.add(key)
         try:
             stamp = _utc(row["source_timestamp"])
-            if stamp > now.astimezone(timezone.utc):
+            if stamp > now.astimezone(UTC):
                 problems.append(f"row {index}: source timestamp in future")
-            elif (now.astimezone(timezone.utc) - stamp).total_seconds() > freshness_hours * 3600:
+            elif (now.astimezone(UTC) - stamp).total_seconds() > freshness_hours * 3600:
                 problems.append(f"row {index}: stale source")
             start = datetime.fromisoformat(row["reporting_period_start"]).date()
             end = datetime.fromisoformat(row["reporting_period_end"]).date()
@@ -102,9 +149,8 @@ def quality_report(dataset: str, rows: list[dict[str, str]], *, now: datetime,
             elif dataset == "pci":
                 if row["status"] not in VALID_PCI:
                     raise ValueError("invalid PCI evidence status")
-                if not row["requirement"].startswith(tuple(f"{n}." for n in range(1, 13))):
-                    if row["requirement"] not in {str(n) for n in range(1, 13)}:
-                        raise ValueError("invalid requirement identifier")
+                if not PCI_REQUIREMENT.fullmatch(row["requirement"]):
+                    raise ValueError("invalid requirement identifier")
         except (ValueError, TypeError, OverflowError) as exc:
             problems.append(f"row {index}: {exc}")
     return problems

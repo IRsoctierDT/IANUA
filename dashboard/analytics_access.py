@@ -6,6 +6,7 @@ No browser-supplied role is trusted. Non-public data requires authenticated
 OIDC identity and a server-configured allowlist. This does not replace network
 isolation, IdP MFA, audit logging or an organizational security review.
 """
+
 from __future__ import annotations
 
 import os
@@ -19,8 +20,13 @@ ROLES: dict[str, frozenset[str]] = {
 }
 
 
-def authorized(*, classification: str, identity: str | None,
-               assignments: dict[str, str], permission: str = "view") -> bool:
+def authorized(
+    *,
+    classification: str,
+    identity: str | None,
+    assignments: dict[str, str],
+    permission: str = "view",
+) -> bool:
     """Authorize only explicit roles for non-public classifications.
 
     Synthetic demo data can be viewed locally without identity. All other
