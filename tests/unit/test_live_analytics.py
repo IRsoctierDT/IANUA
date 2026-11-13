@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ivan Rozenblad
 # SPDX-License-Identifier: Apache-2.0
 """Regression tests for bounded local security analytics projections."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -62,5 +63,6 @@ def test_reject_symlink_snapshot(tmp_path: Path) -> None:
 def test_domain_counts() -> None:
     """Domain aggregation uses canonical classifications."""
     assert domain_counts([{"domain": "network"}, {"domain": "email"}, {"domain": "network"}]) == {
-        "email": 1, "network": 2
+        "email": 1,
+        "network": 2,
     }
