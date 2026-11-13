@@ -15,16 +15,25 @@ explicitly configured local CSV snapshots, so they are not live connectors.
 
 ## Local snapshot contracts
 
-Place files in the existing gitignored `data/analytics/` directory:
+Publish files into the gitignored `data/analytics/` directory with
+`python -m scripts.publish_analytics` (see the runbook). Every snapshot carries
+the shared provenance columns `source_timestamp`, `data_owner`, `source_system`,
+`reporting_period_start` and `reporting_period_end`, plus:
 
-- `phishing.csv`: `department,month,clicks,source_timestamp,data_owner`
-- `vulnerabilities.csv`: `asset_id,cvss,exploitability,exposure,asset_criticality,pci_scope,status,source_timestamp`
-- `pci_evidence.csv`: `requirement,evidence_id,test_procedure,owner,ticket,status,source_timestamp`
+- `phishing.csv`: `department,month,clicks`
+- `vulnerabilities.csv`: `asset_id,cvss,exploitability,exposure,asset_criticality,pci_scope,status`
+- `pci_evidence.csv`: `requirement,evidence_id,test_procedure,owner,ticket,status`
+
+`REQUIRED` in `dashboard/analytics_governance.py` is the authoritative list, and
+the page's captions are generated from it.
 
 These are input contracts, not completed upstream integrations. Never use
 fictional CSV records to imply live audit or PCI compliance status. The
-dashboard refuses absent, oversized, or malformed CSV snapshots. Each snapshot
-is capped at 2 MB / 2000 rows; SOC queries are capped at 500 events.
+dashboard refuses absent, oversized, or malformed CSV snapshots, and reads each
+one through a single descriptor that refuses a symlink, a FIFO or other special
+file, and a hard-linked file. Each snapshot is capped at 2 MB / 2000 rows; SOC
+queries are capped at 500 events and open the event store read-only
+(`EventStore.open_read_only`), so a refresh never creates, migrates or writes it.
 
 ## Remaining work before production
 

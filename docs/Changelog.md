@@ -5,6 +5,13 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Security Analytics page and snapshot publisher (`dashboard/pages/1_Security_Analytics.py`,
+  `scripts/publish_analytics.py`).** A 15-second read-only view over the event store and
+  validated local CSV snapshots for phishing, vulnerability and PCI evidence records, with
+  provenance and freshness checks and a fail-closed OIDC role gate for non-synthetic data.
+  The SOC view opens the store read-only, and every snapshot and import is read through one
+  descriptor that refuses a symlink, a FIFO, a hard link and an oversized file. See
+  [the runbook](dashboard/AUTHORIZED_TELEMETRY_RUNBOOK.md).
 - **Behavioral detection runtime and local threat-intel snapshots.** The scheduled pipeline
   evaluates seven typed endpoint rules and stamps matching event references with pinned
   ATT&CK metadata. Detection Intelligence shows observed sensor coverage and atomic

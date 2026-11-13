@@ -30,8 +30,9 @@ ingestion mechanism:
 
 Place the approved CSV export in `data/imports/`, with one of the exact names
 `phishing.csv`, `vulnerabilities.csv`, or `pci_evidence.csv`.
-The source must be a regular file, not a symlink or hardlink. Do not commit
-these files, especially when they contain sensitive data.
+The source must be a regular file, not a symlink, FIFO or hardlink; it is read
+through one descriptor, so a file swapped after the check is still refused. Do
+not commit these files, especially when they contain sensitive data.
 
 ```bash
 python -m scripts.publish_analytics phishing
@@ -44,8 +45,9 @@ The publisher checks a declared schema, timestamp freshness (24 hours),
 reporting periods, logical duplicates, risk factor ranges, statuses, and
 source ownership fields. Only a fully valid file is atomically published to
 `data/analytics/`; rejected replacements do not overwrite a prior accepted
-snapshot. **A previously accepted snapshot can become stale** and should be
-clearly distinguished from the latest import failure.
+snapshot. A refusal exits `1` with a one-line `publish refused: <reason>` on
+stderr; success exits `0`. **A previously accepted snapshot can become stale**
+and should be clearly distinguished from the latest import failure.
 
 Required shared fields: `source_timestamp` (timezone-aware ISO-8601),
 `data_owner`, `source_system`, `reporting_period_start`,
@@ -68,7 +70,7 @@ in `dashboard/analytics_governance.py`.
 ### Verification commands
 
 ```bash
-pytest -q tests/unit/test_live_analytics.py tests/unit/test_analytics_governance.py tests/integration/test_analytics_pipeline.py
+pytest -q tests/unit/test_live_analytics.py tests/unit/test_analytics_governance.py tests/integration/test_analytics_pipeline.py tests/security/test_analytics_read_boundary.py
 ruff check dashboard/live_analytics.py dashboard/analytics_governance.py dashboard/analytics_access.py scripts/publish_analytics.py tests/integration/test_analytics_pipeline.py
 ```
 
