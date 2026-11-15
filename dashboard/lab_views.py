@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -31,13 +32,26 @@ from store.lab_vulnerabilities import (
     lab_database,
 )
 
+#: The session's permission check: ``Decision.permits`` from ``dashboard.auth_gate``.
+Permits = Callable[[str], bool]
 
-def _vulnerabilities(db: sqlite3.Connection) -> None:
+
+def _submitted(label: str, allowed: bool) -> bool:
+    """A form's submit button, inert unless the session holds the permission.
+
+    The button is still rendered (a Streamlit form must have one) but disabled,
+    and the result is and-ed with ``allowed`` so a crafted widget event for a
+    disabled button does nothing either.
+    """
+    return bool(st.form_submit_button(label, disabled=not allowed)) and allowed
+
+
+def _vulnerabilities(db: sqlite3.Connection, permits: Permits) -> None:
     st.subheader("Vulnerability management")
     st.caption("Import normalized scan data from an authorized lab. Use redacted aliases only.")
     with st.expander("Import a lab scan"), st.form("lab_scan_import"):
         raw = st.text_area("Version 1 lab scan JSON", height=160, max_chars=MAX_SCAN_LENGTH)
-        if st.form_submit_button("Import scan"):
+        if _submitted("Import scan", permits("operate")):
             st.success(
                 "Scan imported."
                 if import_scan(db, raw, recorded_at=datetime.now(UTC))
@@ -67,7 +81,7 @@ def _vulnerabilities(db: sqlite3.Connection) -> None:
         else:
             rescan = st.text_input("Comparable rescan ID", max_chars=64)
             action = "Verify rescan"
-        if st.form_submit_button(action):
+        if _submitted(action, permits("operate")):
             advance(
                 db,
                 row["asset"],
@@ -82,7 +96,7 @@ def _vulnerabilities(db: sqlite3.Connection) -> None:
             st.rerun()
 
 
-def _pci(db: sqlite3.Connection) -> None:
+def _pci(db: sqlite3.Connection, permits: Permits) -> None:
     st.subheader("PCI DSS v4.0.1 evidence")
     st.caption("Lab evidence mappings support practice and portfolio review.")
     st.link_button("PCI SSC standard and testing procedures", PCI_SOURCE)
@@ -106,7 +120,7 @@ def _pci(db: sqlite3.Connection) -> None:
             requirement = st.selectbox("Requirement", list(PCI_REQUIREMENTS))
             evidence_id = st.text_input("Reviewed evidence reference", max_chars=64)
             reviewer = st.text_input("Reviewer alias", max_chars=64)
-            if st.form_submit_button("Record evidence review"):
+            if _submitted("Record evidence review", permits("pci")):
                 link_evidence(
                     db,
                     asset=row["asset"],
@@ -190,7 +204,7 @@ def _soc(root: Path) -> None:
         )
 
 
-def _phishing(db: sqlite3.Connection) -> None:
+def _phishing(db: sqlite3.Connection, permits: Permits) -> None:
     st.subheader("Phishing simulation")
     st.caption("Use campaign totals from authorized lab simulations. Keep participant data out.")
     today = datetime.now(UTC).date()
@@ -204,7 +218,7 @@ def _phishing(db: sqlite3.Connection) -> None:
         reported = st.number_input("Unique messages reported", min_value=0, step=1)
         handled = st.number_input("Reports with measured response time", min_value=0, step=1)
         minutes = st.number_input("Total measured response minutes", min_value=0, step=1)
-        if st.form_submit_button("Save campaign"):
+        if _submitted("Save campaign", permits("operate")):
             record_campaign(
                 db,
                 campaign=campaign,
@@ -232,8 +246,13 @@ def _phishing(db: sqlite3.Connection) -> None:
         st.info("No campaigns fall entirely within the reporting period.")
 
 
-def render_lab_command_center(root: Path) -> None:
-    """Render the selected lab view inside IANUA's existing loopback dashboard."""
+def render_lab_command_center(root: Path, *, permits: Permits) -> None:
+    """Render the selected lab view inside IANUA's existing loopback dashboard.
+
+    ``permits`` is the session's permission check from ``dashboard.auth_gate``
+    and has no default: every form that writes asks it, so a caller cannot get
+    the write surface by forgetting an argument.
+    """
     st.subheader("Lab Command Center")
     if st.get_option("server.address") not in ("127.0.0.1", "::1"):
         st.error("The Lab Command Center requires an explicit loopback bind.")
@@ -251,11 +270,11 @@ def render_lab_command_center(root: Path) -> None:
     try:
         with lab_database(root) as db:
             if view == "Vulnerability Management":
-                _vulnerabilities(db)
+                _vulnerabilities(db, permits)
             elif view == "PCI DSS Evidence":
-                _pci(db)
+                _pci(db, permits)
             else:
-                _phishing(db)
+                _phishing(db, permits)
     except LabInputError as exc:
         st.error(str(exc))
     except (StoreError, sqlite3.Error, OSError):

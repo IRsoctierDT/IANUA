@@ -12,13 +12,14 @@ from pathlib import Path
 
 import streamlit as st
 
-from dashboard.analytics_access import authorized, classification, identity_from_streamlit
+from dashboard.analytics_access import classification
 from dashboard.analytics_governance import (
     METRIC_DEFINITIONS,
     REQUIRED,
     quality_report,
     risk_score,
 )
+from dashboard.auth_gate import enforce, recheck
 from dashboard.live_analytics import (
     MAX_EVENTS,
     domain_counts,
@@ -29,22 +30,17 @@ from dashboard.live_analytics import (
 
 ROOT = Path(__file__).resolve().parents[2]
 st.set_page_config(page_title="IANUA | Security Analytics", layout="wide")
+# One app-wide gate (dashboard/auth_gate.py): classification, bind address,
+# OIDC configuration and the server-side role table are all decided there.
+enforce(st)
 st.title("IANUA · Security Analytics")
 st.caption("Read-only local dashboards. A refresh is not proof that a source is current.")
-# OIDC role assignments are server-side Streamlit secrets, never user input.
-try:
-    assignments = dict(st.secrets.get("analytics_roles", {}))
-except (FileNotFoundError, KeyError, RuntimeError):
-    assignments = {}
 data_class = classification()
-user_email = identity_from_streamlit(st.user)
-if not authorized(classification=data_class, identity=user_email, assignments=assignments):
-    st.error("Access denied. Non-public analytics require OIDC sign-in and an explicit role.")
-    st.stop()
-if data_class == "synthetic":
-    st.warning("SYNTHETIC DEMO ONLY. Never place organizational data in this mode.")
-else:
-    st.caption(f"Authenticated analytics role for {user_email}; classification: {data_class}")
+if data_class == "synthetic" and (ROOT / "data" / "events" / "events.sqlite3").is_file():
+    st.error(
+        "An event store is present. Collected telemetry is not synthetic: set "
+        "IANUA_ANALYTICS_CLASSIFICATION=internal and configure sign-in before relying on this view."
+    )
 
 
 def _required(dataset: str) -> str:
@@ -66,11 +62,15 @@ def _chart(rows: list[dict[str, str]], column: str, title: str) -> None:
 @st.fragment(run_every="15s")
 def refresh() -> None:
     """Re-read bounded local data every 15 seconds; never start collectors."""
+    gate = recheck(st)
     st.caption("Display refresh: every 15 seconds. Source timestamps govern freshness.")
     soc, soc_status = load_events(ROOT)
     phishing, phishing_status = load_snapshot(ROOT, "phishing")
     vulnerabilities, vuln_status = load_snapshot(ROOT, "vulnerabilities")
-    pci, pci_status = load_snapshot(ROOT, "pci")
+    if gate.permits("pci"):
+        pci, pci_status = load_snapshot(ROOT, "pci")
+    else:
+        pci, pci_status = [], "withheld: your role does not include PCI evidence"
 
     now = datetime.now(UTC)
     snapshots = {"phishing": phishing, "vulnerabilities": vulnerabilities, "pci": pci}

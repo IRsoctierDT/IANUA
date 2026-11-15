@@ -10,13 +10,12 @@ isolation, IdP MFA, audit logging or an organizational security review.
 from __future__ import annotations
 
 import os
-from typing import Any
 
 ROLES: dict[str, frozenset[str]] = {
     "viewer": frozenset({"view"}),
-    "analyst": frozenset({"view", "export"}),
+    "analyst": frozenset({"view", "export", "operate"}),
     "compliance": frozenset({"view", "export", "pci"}),
-    "admin": frozenset({"view", "export", "pci", "admin"}),
+    "admin": frozenset({"view", "export", "pci", "operate", "admin"}),
 }
 
 
@@ -45,14 +44,3 @@ def authorized(
 def classification() -> str:
     """Read administrator-controlled classification, defaulting to synthetic."""
     return os.environ.get("IANUA_ANALYTICS_CLASSIFICATION", "synthetic").strip().lower()
-
-
-def identity_from_streamlit(user: Any) -> str | None:
-    """Use server-verified Streamlit OIDC user only, never an input widget."""
-    try:
-        if user.is_logged_in:
-            email = str(user.email).strip().lower()
-            return email or None
-    except (AttributeError, KeyError, RuntimeError):
-        pass
-    return None

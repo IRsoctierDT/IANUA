@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
+import subprocess  # nosec B404 - one fixed argv below, shell=False, no user input
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +22,7 @@ from compliance.engine import run_controls
 from compliance.evidence import export_bundle, load_recent, record_run, verify_chain
 from compliance.trends import score_history
 from dashboard import intelligence_view
+from dashboard.auth_gate import enforce
 from dashboard.compliance_view import (
     FRAMEWORK_DISCLAIMER,
     category_summary,
@@ -49,6 +50,9 @@ st.set_page_config(
     page_title="IANUA",
     layout="wide",
 )
+
+# One app-wide gate, before anything renders (dashboard/auth_gate.py).
+_gate = enforce(st)
 
 st.title("IANUA")
 st.caption(
@@ -210,7 +214,7 @@ with tab_compliance:
     )
     repo_root = Path(__file__).resolve().parent.parent
 
-    if st.button("Run controls & record evidence", key="compliance_run"):
+    if _gate.permits("admin") and st.button("Run controls & record evidence", key="compliance_run"):
         try:
             attestations = load_attestations(store_path(repo_root))
         except AttestationError as exc:
@@ -309,7 +313,7 @@ with tab_compliance:
                 att_days = st.number_input(
                     "Valid for (days)", min_value=1, max_value=365, value=90, key="att_days"
                 )
-                if st.button("Record attestation", key="att_record"):
+                if _gate.permits("admin") and st.button("Record attestation", key="att_record"):
                     if not att_by.strip() or not att_note.strip():
                         st.warning("Name and verification note are both required.")
                     else:
@@ -333,7 +337,7 @@ with tab_compliance:
                                 "status, then commit compliance/attestations.json."
                             )
 
-        if st.button("Export auditor bundle", key="compliance_export"):
+        if _gate.permits("export") and st.button("Export auditor bundle", key="compliance_export"):
             bundle_path = export_bundle(
                 stored_report,
                 root=repo_root,
@@ -398,7 +402,7 @@ with tab_soc:
         key="soc_log_input",
     )
 
-    if st.button("Run SOC Workflow"):
+    if _gate.permits("operate") and st.button("Run SOC Workflow"):
         result = agent.process_log(log_text)
         soc = result["soc"]
 
@@ -437,7 +441,9 @@ with tab_soc:
             st.code(markdown_report.read_text(encoding="utf-8"))
 
         try:
-            subprocess.run([sys.executable, "scripts/convert_report_to_pdf.py"], check=True)
+            subprocess.run(  # nosec B603 - fixed argv: this interpreter and a committed script
+                [sys.executable, "scripts/convert_report_to_pdf.py"], check=True
+            )
             pdf_report = Path("reports/pdf/sample_incident_report.pdf")
             if pdf_report.exists():
                 st.subheader("PDF Report")
@@ -463,9 +469,13 @@ SAMPLE_SCENARIOS = {
 }
 
 with tab_batch:
-    uploaded_file = st.file_uploader(
-        "Upload a log file",
-        type=["log", "txt"],
+    uploaded_file = (
+        st.file_uploader(
+            "Upload a log file",
+            type=["log", "txt"],
+        )
+        if _gate.permits("operate")
+        else None
     )
 
     sample_choice = st.selectbox(
@@ -507,7 +517,7 @@ with tab_batch:
         # surface that as a friendly message instead of a traceback.
         if not lines:
             st.warning("The uploaded file contains no non-empty log lines.")
-        elif st.button("Run Batch SOC Workflow"):
+        elif _gate.permits("operate") and st.button("Run Batch SOC Workflow"):
             # One correlated pipeline run over the ordered batch (sequence
             # correlation + report anchored on the most severe event), instead
             # of N independent single-line analyses that can't see patterns.
@@ -742,4 +752,4 @@ with tab_scan_reports:
 
 with tab_lab_command_center:
     if st.toggle("Open Lab Command Center", key="open_lab_command_center"):
-        render_lab_command_center(Path.cwd())
+        render_lab_command_center(Path.cwd(), permits=_gate.permits)

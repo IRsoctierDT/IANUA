@@ -9,7 +9,7 @@ raising — so the dashboard renders even when Ollama/Qdrant/git are unavailable
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404 - fixed argv, shell=False, local git/ollama only
 import sys
 
 from rag.qdrant import make_client
@@ -23,7 +23,7 @@ def get_python_info() -> str:
 def get_git_tag() -> str:
     """Return the latest git tag, or 'unknown' if none/unavailable."""
     try:
-        return subprocess.check_output(
+        return subprocess.check_output(  # nosec B603 B607 - fixed argv, no user input
             ["git", "describe", "--tags", "--abbrev=0"],  # noqa: S607 - git is a known system tool
             text=True,
         ).strip()
@@ -34,7 +34,10 @@ def get_git_tag() -> str:
 def get_ollama_models() -> str:
     """Return `ollama list` output, or an 'unavailable' message."""
     try:
-        return subprocess.check_output(["ollama", "list"], text=True)  # noqa: S607 - hardcoded trusted command
+        return subprocess.check_output(  # nosec B603 B607 - fixed argv, no user input
+            ["ollama", "list"],  # noqa: S607 - hardcoded trusted command
+            text=True,
+        )
     except Exception as exc:
         return f"Ollama unavailable: {exc}"
 

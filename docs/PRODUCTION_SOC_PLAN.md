@@ -144,6 +144,10 @@ The retention pass that pairs with this cycle has its own runbook — `docs/RETE
 which covers the grants, the margin interlock above, what a prune does and does not return,
 and why a green `scripts/report_sli.py` is not evidence that a pass behaved.
 
+**macOS** has neither a systemd nor a cron worth relying on (cron drops windows missed
+while asleep): render launchd agents with `scripts/render_launchd.py`, described in
+`docs/dashboard/AUTHORIZED_TELEMETRY_RUNBOOK.md`.
+
 **cron** — simplest, adequate for a single node:
 
 ```cron
