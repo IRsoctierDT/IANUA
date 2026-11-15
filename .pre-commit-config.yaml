@@ -86,7 +86,7 @@ repos:
       - id: bandit
         name: bandit (locked toolchain)
         entry: python -m bandit
-        args: ["-c", "pyproject.toml", "-r", "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "scripts", "mcp", "sli"]
+        args: ["-c", "pyproject.toml", "-r", "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "scripts", "mcp", "sli", "dashboard"]
         language: system
         types: [python]
         pass_filenames: false       # the whole §7 scope, as CI scans it

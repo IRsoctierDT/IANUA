@@ -37,8 +37,10 @@ queries are capped at 500 events and open the event store read-only
 
 ## Remaining work before production
 
-1. Add server-side authentication, RBAC and per-dataset authorization. The
-   existing Streamlit app is local-only and must not be exposed publicly.
+1. ~~Add server-side authentication and RBAC.~~ Done app-wide
+   (`dashboard/auth_gate.py`); an identity provider still has to be configured, and
+   authorization is per role, not per dataset beyond the PCI view. The app must still
+   not be exposed publicly without a deployment review.
 2. Wire authorized phishing simulation, scanner and PCI evidence producers to
    validated ingestion pipelines with provenance, reporting periods and owners.
 3. Add schema validation and quality gates for numeric and date fields.
@@ -75,21 +77,13 @@ as `8.3.1`; the `test_procedure`, `owner`, `ticket` and `evidence_id`
 columns are mandatory. This is a traceability record, not an official
 Requirements and Testing Procedures reproduction.
 
-**Authorization:** `IANUA_ANALYTICS_CLASSIFICATION` defaults to `synthetic`.
-Non-public classification (`internal` or `confidential`) requires an
-authenticated Streamlit OIDC identity and an explicit server-side role mapping
-under `[analytics_roles]` in Streamlit secrets. Example:
-
-```toml
-[analytics_roles]
-"analyst@example.test" = "analyst"
-"reviewer@example.test" = "compliance"
-```
-
-Configure Streamlit OIDC per its official documentation, with an organizational
-IdP and MFA. Never commit client secrets. Do not use demo mode with non-public
-records; no application-only control can safely enforce that prohibition if
-an operator deliberately misclassifies a dataset.
+**Authorization:** this page is behind the same app-wide gate as the rest of the
+dashboard. `IANUA_ANALYTICS_CLASSIFICATION` defaults to `synthetic`; `internal` and
+`confidential` require OIDC sign-in, an allow-listed identity provider and a server-side
+role. The PCI evidence view additionally needs the `pci` permission. See
+[`DASHBOARD_ACCESS.md`](./DASHBOARD_ACCESS.md) for the rule, the roles and how to turn
+sign-in on. Do not use `synthetic` with non-public records; no application control can
+enforce that if an operator deliberately mislabels a dataset.
 
 **Important:** live source integrations for phishing platforms, vulnerability
 scanners and PCI evidence systems remain pending. The current views consume

@@ -894,6 +894,18 @@ above; a plan executor or any code path from a `ResponsePlan` to the transport; 
 automatic, scheduled or agent-initiated send; prefixes or more than one address per
 approval; and any third-party fetch, which stage 7's refusals still govern.
 
+**The network — amended for dashboard sign-in (2026-11-15).** The owner approved OIDC
+sign-in for the Streamlit dashboard, which is egress from the dashboard process to an
+identity provider and a callback on the dashboard's own port. The approval names no
+destination, so it grants none: `dashboard/idp_allowlist.json` **ships empty and denies**,
+and sign-in works only when the issuer host in the gitignored `.streamlit/secrets.toml` is
+also in that committed file. Adding a host is a reviewed change and is the *External
+network* gate (§5.1) for that provider. The dashboard's access rule lives in one place,
+`dashboard/auth_gate.py`, and every Streamlit script calls it before rendering
+(`tests/security/test_dashboard_auth_gate.py`); a new page with its own check, or none, fails
+that test. The agent never writes `.streamlit/secrets.toml`: the client secret and the
+cookie secret are the *Secret / credential handling* row, and the human performs it.
+
 ### 5.1 Approval Gates (human-in-the-loop)
 
 An agent must **pause and obtain explicit human approval** before any action that is
@@ -1135,7 +1147,7 @@ ruff check .
 mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli
 
 # 5. Security static analysis (SAST) — same config and scope as CI
-bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli
+bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
 
 # 6. Drift gates — derived artifacts must match their sources
 python scripts/check_locks.py           # exported pip locks ↔ uv.lock

@@ -202,7 +202,7 @@ ruff check .
 mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli
 
 # 5. Security static analysis (SAST) — same config and scope as CI
-bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli
+bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
 
 # 6. Drift gates — derived artifacts must match their sources
 python scripts/check_locks.py           # exported pip locks ↔ uv.lock

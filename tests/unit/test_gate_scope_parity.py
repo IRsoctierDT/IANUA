@@ -72,6 +72,9 @@ COVERAGE_SCOPE = {
     "rag",
     "mcp",
     "sli",
+    # Everything importable. dashboard/app.py and dashboard/pages/* are omitted
+    # in [tool.coverage.run] because a Streamlit script executes on import.
+    "dashboard",
 }
 # Bandit covers the packages that parse untrusted or externally influenced
 # input (agent pipeline, corpus loaders, operational scripts, MCP surface).
@@ -87,6 +90,8 @@ BANDIT_SCOPE = {
     "scripts",
     "mcp",
     "sli",
+    # The access gate, and the only package that renders untrusted values.
+    "dashboard",
 }
 
 #: Top-level directories holding Python that are deliberately outside

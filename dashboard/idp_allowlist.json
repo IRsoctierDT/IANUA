@@ -1,0 +1,4 @@
+{
+  "_comment": "Identity-provider hosts the dashboard may sign in against (dashboard/auth_gate.py). Ships empty, which denies: adding a host is a reviewed change. Plain lower-case host names only, e.g. \"login.microsoftonline.com\". No scheme, port, path or wildcard.",
+  "hosts": []
+}

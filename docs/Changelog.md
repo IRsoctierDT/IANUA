@@ -5,6 +5,24 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **One app-wide dashboard access gate with OIDC sign-in (`dashboard/auth_gate.py`).**
+  `app.py` and every script under `dashboard/pages/` call it before rendering; an AST test
+  fails a script that does not. Identity is required when the classification is not
+  `synthetic` or the server is not bound to loopback (an unset `server.address` counts as
+  exposed). Sign-in works only with a complete `[auth]` table whose issuer host is in the
+  committed `dashboard/idp_allowlist.json`, which ships empty and therefore denies. Roles
+  (`viewer`, `analyst`, `compliance`, `admin`) come from the server-side `[analytics_roles]`
+  table; action buttons and the Lab Command Center's write forms sit behind `operate`,
+  `export`, `pci` or `admin`. Decisions are logged with
+  a hashed identity. `synthetic` on loopback is unchanged: no sign-in. See
+  `docs/dashboard/DASHBOARD_ACCESS.md`.
+- **`authlib` joins the `dashboard` extra** (with its dependency `joserfc`; both
+  BSD-3-Clause). Streamlit's `st.login()` cannot run without it. Locks and SBOM regenerated.
+- **`scripts/render_launchd.py`: macOS launchd agents for the collector and the detection
+  cycle.** Renders two property lists and starts nothing; refuses any source the collector
+  would refuse. Runbook in `docs/dashboard/AUTHORIZED_TELEMETRY_RUNBOOK.md`.
+- **`.streamlit/secrets.toml.example`**, and `IANUA_ANALYTICS_CLASSIFICATION` documented
+  in `.env.example`.
 - **Security Analytics page and snapshot publisher (`dashboard/pages/1_Security_Analytics.py`,
   `scripts/publish_analytics.py`).** A 15-second read-only view over the event store and
   validated local CSV snapshots for phishing, vulnerability and PCI evidence records, with
@@ -72,6 +90,12 @@ All notable changes to this project. Versions correspond to git tags.
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
 ### Fixed
+- **`.streamlit/secrets.toml` was not gitignored.** It holds the OIDC client secret and the
+  cookie-signing secret. Ignored now; only the `.example` is tracked.
+- **The analytics page could not be signed in to.** It read `st.user` but nothing called
+  `st.login()`, so a non-`synthetic` classification denied everyone.
+- **`dashboard/` was outside the bandit scope and the coverage source.** Both now include
+  it; the two Streamlit scripts are omitted from coverage because they execute on import.
 - **Streamlit 1.67 deprecation.** `st.dataframe(..., use_container_width=True)` became
   `width="stretch"` at all three call sites in `dashboard/app.py`.
 - **Statements that phase 3 made false are corrected, not left.** The dashboard's

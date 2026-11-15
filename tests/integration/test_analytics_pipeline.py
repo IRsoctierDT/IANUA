@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from dashboard.live_analytics import load_snapshot
+from dashboard.live_analytics import domain_counts, load_events, load_snapshot
 from scripts.publish_analytics import main, publish
+from scripts.run_collector import main as run_collector
 
 NOW = datetime(2026, 11, 13, 12, tzinfo=UTC)
 HEADER = (
@@ -96,3 +97,38 @@ def test_cli_success_exits_zero(tmp_path: Path, capsys: pytest.CaptureFixture[st
     _source(tmp_path, HEADER + GOOD.replace("2026-11-13T11:00:00Z", stamp))
     assert main(["phishing", "--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out == "Published 1 validated phishing rows\n"
+
+
+def test_collector_to_store_to_soc_view_without_duplication(tmp_path: Path) -> None:
+    """The runbook's SOC acceptance check: collect, replay, read back once.
+
+    A declared log is collected into a fresh root by the real collector CLI,
+    the SOC view reads the events back, and an at-least-once replay of the same
+    file adds nothing. Before the first pass the view reports the store as
+    unavailable rather than empty, and it never creates one.
+    """
+    root = tmp_path / "root"
+    root.mkdir()
+    log = tmp_path / "logs" / "auth.log"
+    log.parent.mkdir()
+    log.write_text(
+        "Nov 13 11:00:01 lab sshd[101]: Failed password for root from 203.0.113.42 port 22 ssh2\n"
+        "Nov 13 11:00:02 lab sshd[102]: Failed password for admin from 203.0.113.42 port 22 ssh2\n",
+        encoding="utf-8",
+    )
+    before, status = load_events(root)
+    assert (before, status) == ([], "unavailable: event store not initialized")
+    assert not (root / "data").exists(), "reading must not initialize a store"
+
+    argv = ["--root", str(root), "--caller", "acceptance", "--source", str(log)]
+    assert run_collector([*argv, "--dry-run"]) == 0
+    assert load_events(root)[0] == [], "a dry run stores nothing"
+    assert run_collector(argv) == 0
+    events, status = load_events(root)
+    assert status == "connected"
+    assert len(events) == 2
+    assert sum(domain_counts(events).values()) == 2
+    assert all(event["event_id"] and event["ingested_at"] for event in events)
+
+    assert run_collector(argv) == 0, "a replay with nothing appended is a clean pass"
+    assert [e["event_id"] for e in load_events(root)[0]] == [e["event_id"] for e in events]

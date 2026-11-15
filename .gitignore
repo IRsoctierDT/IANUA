@@ -45,3 +45,7 @@ htmlcov/
 # Generated / third-party — never tracked (locks + SBOM capture the dependency set)
 node_modules/
 qdrant_storage/
+
+# Streamlit secrets hold the OIDC client secret, the cookie-signing secret and
+# the role table (dashboard/auth_gate.py). Only the .example is committed.
+/.streamlit/secrets.toml

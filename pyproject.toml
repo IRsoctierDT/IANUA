@@ -57,6 +57,9 @@ dev = [
 
 dashboard = [
   "streamlit>=1.67.0",
+  # Streamlit's OIDC sign-in (st.login) needs Authlib; without it every
+  # non-synthetic classification is a hard denial (dashboard/auth_gate.py).
+  "authlib>=1.3.2",
   "qdrant-client>=1.20.0",
   "sentence-transformers>=6.2.0",
 ]
@@ -197,6 +200,7 @@ addopts = [
   "--cov=rag",
   "--cov=mcp",
   "--cov=sli",
+  "--cov=dashboard",
   "--cov-report=term-missing",
   "--cov-fail-under=85",
 ]
@@ -210,9 +214,14 @@ markers = [
 branch = true
 source = [
   "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "compliance",
-  "rag", "mcp", "sli",
+  "rag", "mcp", "sli", "dashboard",
 ]
-omit = ["tests/*", "*/__init__.py"]
+# dashboard/app.py and dashboard/pages/* are Streamlit scripts: they execute on
+# import and need Streamlit, which the test toolchain deliberately does not
+# install. Their security properties are pinned by AST instead
+# (tests/security/test_dashboard_auth_gate.py, test_dashboard_render_boundary.py).
+# Everything importable in dashboard/ is measured.
+omit = ["tests/*", "*/__init__.py", "dashboard/app.py", "dashboard/pages/*"]
 
 [tool.coverage.report]
 show_missing = true

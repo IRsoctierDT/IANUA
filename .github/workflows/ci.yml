@@ -168,7 +168,7 @@ jobs:
         # requirements.lock; see security/sbom/requirements-dev.lock.
         run: pip install --require-hashes -r security/sbom/requirements-dev.lock
       - name: Bandit (SAST)
-        run: bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli
+        run: bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
       - name: pip-audit (SCA) — gate on the pinned closure
         # Audit the committed Linux/3.12 lock (declared [dev,dashboard] closure),
         # not the ephemeral CI environment. --disable-pip reads the fully-hashed

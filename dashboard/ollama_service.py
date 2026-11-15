@@ -16,7 +16,7 @@ loopback constant, and nothing from the page reaches either.
 from __future__ import annotations
 
 import shutil
-import subprocess
+import subprocess  # nosec B404 - fixed argv, shell=False, local ollama only
 import time
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -34,7 +34,8 @@ def is_ollama_installed() -> bool:
 def is_ollama_running() -> bool:
     """Return whether the loopback Ollama API answers (any failure is ``False``)."""
     try:
-        with urlopen(OLLAMA_URL, timeout=2) as response:
+        # OLLAMA_URL is a module constant (http to loopback), never user input.
+        with urlopen(OLLAMA_URL, timeout=2) as response:  # nosec B310
             return bool(response.status == 200)
     except URLError:
         return False
@@ -60,7 +61,7 @@ def ensure_ollama_running(timeout_seconds: int = 10) -> str:
         return "Ollama start attempted earlier but not responding (not retried)"
     _start_attempted = True
 
-    subprocess.Popen(
+    subprocess.Popen(  # nosec B603 B607 - fixed argv, no user input
         ["ollama", "serve"],  # noqa: S607 - ollama is a known, user-installed system tool
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
