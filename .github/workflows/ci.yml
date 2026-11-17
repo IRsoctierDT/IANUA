@@ -358,12 +358,16 @@ jobs:
       - name: SBOM is regenerated from the committed lock
         # Rebuild the SBOM from the committed lock using the committed timestamp;
         # fail closed if the result differs (i.e. a lock changed but the SBOM was
-        # not regenerated). Read-only — the maintainer regenerates, CI never
-        # commits. python.cdx.json is intentionally not diffed (pip-audit stamps
-        # it with a random serial number); the merged SBOM is deterministic.
+        # not regenerated). Read-only — CI never commits. python.cdx.json is not
+        # byte-diffed (pip-audit stamps it with a random serial number), but its
+        # component list (name==version) IS compared: measured at ae6293f, #346's
+        # hand merge left it listing ruff 0.17.4 and hypothesis 6.170.14 against
+        # a lock at 0.17.5 / 6.170.15, and nothing here could see it.
         run: |
           ts="$(jq -r .metadata.timestamp security/sbom/sbom.cdx.json)"
           cp security/sbom/sbom.cdx.json /tmp/sbom.before.json
+          jq -S '[.components[] | "\(.name)==\(.version)"] | sort' \
+            security/sbom/python.cdx.json > /tmp/python.components.before.json
           # Delete the checkout's copy before regenerating: `|| true` tolerates
           # pip-audit's advisories-found exit, but a crashed pip-audit must not
           # silently reuse the stale checkout file and let the diff pass without
@@ -373,6 +377,12 @@ jobs:
             -f cyclonedx-json -o security/sbom/python.cdx.json --progress-spinner off || true
           jq -e '.bomFormat == "CycloneDX"' security/sbom/python.cdx.json >/dev/null \
             || { echo "::error::pip-audit did not produce a usable python.cdx.json"; exit 1; }
+          if ! diff -q /tmp/python.components.before.json \
+                       <(jq -S '[.components[] | "\(.name)==\(.version)"] | sort' \
+                            security/sbom/python.cdx.json) >/dev/null; then
+            echo "::error::python.cdx.json lists components that differ from requirements.lock — regenerate (python scripts/refresh_derived.py)"
+            exit 1
+          fi
           python scripts/generate_sbom.py --timestamp "$ts"
           if ! diff -q <(jq -S '.components' /tmp/sbom.before.json) \
                        <(jq -S '.components' security/sbom/sbom.cdx.json) >/dev/null; then

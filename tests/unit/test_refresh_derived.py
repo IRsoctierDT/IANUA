@@ -72,7 +72,10 @@ class _Fake:
             text = (
                 "not json"
                 if self.audit_writes_garbage
-                else json.dumps({"bomFormat": "CycloneDX", "serial": len(self.calls)})
+                else _python_sbom(
+                    (self.sbom / "requirements.lock").read_text(encoding="utf-8"),
+                    serial=len(self.calls),
+                )
             )
             out.write_text(text, encoding="utf-8")
             return self.audit_code
@@ -90,6 +93,16 @@ class _Fake:
 _PINS = "numpy==2.5.0 \\\n    --hash=sha256:" + "a" * 64 + "\n"
 
 
+def _python_sbom(lock_text: str, serial: int = 0) -> str:
+    """A pip-audit-shaped document whose components are the lock's pins."""
+    components = [
+        {"name": line.split("==")[0], "version": line.split("==")[1].split()[0]}
+        for line in lock_text.splitlines()
+        if line[:1].isalnum() and "==" in line
+    ]
+    return json.dumps({"bomFormat": "CycloneDX", "serial": serial, "components": components})
+
+
 @pytest.fixture
 def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Fake:
     sbom = tmp_path / "security" / "sbom"
@@ -99,7 +112,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Fake:
     (tmp_path / "package-lock.json").write_text('{"v": 1}', encoding="utf-8")
     (sbom / "requirements.lock").write_text(_PINS, encoding="utf-8")
     (sbom / "requirements-dev.lock").write_text(_PINS, encoding="utf-8")
-    (sbom / "python.cdx.json").write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+    (sbom / "python.cdx.json").write_text(_python_sbom(_PINS), encoding="utf-8")
     instance = _Fake(tmp_path)
     instance.generate(_COMMITTED_TS)  # the committed SBOM, in sync with its inputs
     monkeypatch.setattr(rd, "REPO_ROOT", tmp_path)
@@ -150,6 +163,22 @@ def test_an_npm_only_change_regenerates_the_sbom_but_not_python(fake: _Fake) -> 
     assert "pip_audit" not in fake.calls
     assert set(changed) == {"security/sbom/npm.cdx.json", "security/sbom/sbom.cdx.json"}
     assert _ts(fake) == _NOW
+
+
+@pytest.mark.unit
+def test_a_python_sbom_that_disagrees_with_the_lock_is_reaudited(fake: _Fake) -> None:
+    # main at ae6293f: the pins were unchanged, but a hand merge had left the
+    # committed python.cdx.json on the other side's versions. Reusing it would
+    # merge stale versions into sbom.cdx.json.
+    (fake.sbom / "python.cdx.json").write_text(
+        _python_sbom(_PINS.replace("2.5.0", "2.4.9")), encoding="utf-8"
+    )
+    fake.generate(_COMMITTED_TS)
+    changed = rd.refresh(_NOW)
+    assert "pip_audit" in fake.calls
+    assert "security/sbom/python.cdx.json" in changed
+    doc = json.loads((fake.sbom / "python.cdx.json").read_text(encoding="utf-8"))
+    assert doc["components"] == [{"name": "numpy", "version": "2.5.0"}]
 
 
 @pytest.mark.unit

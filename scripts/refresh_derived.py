@@ -11,10 +11,20 @@ manual steps, run identically by a maintainer and by
 1. ``scripts/refresh_locks.py`` — both pip locks from ``uv.lock`` (``--no-build``;
    every hash restricted to the set ``uv.lock`` records).
 2. ``pip-audit --disable-pip`` — ``python.cdx.json`` from ``requirements.lock``,
-   **only when the lock's pins changed** (or the file is missing, or
-   ``--refresh-advisories`` asks). ``pip-audit`` stamps a random serial number,
-   so rerunning it on an unchanged lock would rewrite the file for nothing and
-   give every open dependency pull request one more line to conflict on.
+   **only when it is stale**: the lock's pins changed, the file is missing, its
+   components are not exactly the lock's pins, or ``--refresh-advisories``
+   asks. ``pip-audit`` stamps a random serial number, so rerunning it on an
+   unchanged lock would rewrite the file for nothing and give every open
+   dependency pull request one more line to conflict on.
+
+   The component comparison is not belt-and-braces. Measured on ``main`` at
+   ``ae6293f``: after #346's hand merge the committed ``python.cdx.json`` still
+   listed ``ruff 0.17.4`` and ``hypothesis 6.170.14`` while the lock had
+   ``0.17.5`` and ``6.170.15`` — the merge kept the branch's pre-#345 side of
+   that file. CI could not see it (its SBOM job regenerates the file rather
+   than reading it), and a version of this script that trusted the committed
+   file whenever the pins were unchanged would have merged those stale
+   versions into ``sbom.cdx.json``.
 3. ``scripts/generate_sbom.py`` — ``npm.cdx.json`` and the merged
    ``sbom.cdx.json``. It is first run with the **committed** timestamp; if that
    reproduces the committed files and nothing upstream changed, they are left
@@ -47,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess  # nosec B404 — fixed argv, shell=False, this interpreter only
 import sys
 from datetime import UTC, datetime
@@ -82,14 +93,40 @@ def _read(relative: str) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
+def _normalise(name: str) -> str:
+    """PEP 503 name normalisation (matches ``scripts/check_locks.py``)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _pins(lock: Path) -> frozenset[str]:
-    """Return the set of ``name==version`` lines in a pip lock (hashes ignored)."""
+    """Return the normalised ``name==version`` pins of a pip lock (hashes ignored)."""
     if not lock.is_file():
         return frozenset()
+    pins: set[str] = set()
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        if line[:1].isalnum() and "==" in line:
+            name, _, version = line.split(";", 1)[0].rstrip(" \\").partition("==")
+            pins.add(f"{_normalise(name)}=={version.strip()}")
+    return frozenset(pins)
+
+
+def _sbom_pins(python_sbom: Path) -> frozenset[str] | None:
+    """Return the normalised ``name==version`` of every component, or ``None``.
+
+    ``None`` means the file is missing or is not a CycloneDX document with a
+    component list, which the caller treats as stale.
+    """
+    try:
+        doc = json.loads(python_sbom.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    components = doc.get("components") if isinstance(doc, dict) else None
+    if not isinstance(components, list):
+        return None
     return frozenset(
-        line.split(";", 1)[0].rstrip(" \\")
-        for line in lock.read_text(encoding="utf-8").splitlines()
-        if line[:1].isalnum() and "==" in line
+        f"{_normalise(str(c['name']))}=={c['version']}"
+        for c in components
+        if isinstance(c, dict) and "name" in c and "version" in c
     )
 
 
@@ -178,7 +215,9 @@ def refresh(now: str, *, refresh_advisories: bool = False) -> list[str]:
         raise RuntimeError("scripts/refresh_locks.py failed")
 
     python_changed = False
-    if refresh_advisories or _pins(requirements_lock) != pins_before or not python_sbom.is_file():
+    pins_after = _pins(requirements_lock)
+    stale = pins_after != pins_before or _sbom_pins(python_sbom) != pins_after
+    if refresh_advisories or stale:
         if not _audit_python(requirements_lock, python_sbom):
             raise RuntimeError("pip-audit failed")
         python_changed = True

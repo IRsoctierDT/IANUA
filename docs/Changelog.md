@@ -114,6 +114,10 @@ All notable changes to this project. Versions correspond to git tags.
   the branch's `ruff ==0.17.4` line in `uv.lock` against `pyproject.toml`'s `==0.17.5`.
   Re-locked on the branch. The rule is now written down: comment `@dependabot recreate`,
   never merge `main` into a Dependabot branch.
+- **`main`'s `python.cdx.json` was stale after #346 merged.** It listed `ruff 0.17.4` and
+  `hypothesis 6.170.14` against a lock at `0.17.5` / `6.170.15`; the hand merge had kept the
+  branch's side of the file, and CI never read it. Regenerated, and `sbom-sync` now compares
+  its component list with a fresh `pip-audit`.
 - **`dependabot-automerge.yml`'s comment overstated its gate.** It said a human-touched PR
   does not auto-merge; auto-merge arms on `opened` and survives later pushes (#345 was
   merged by `github-actions[bot]` after a hand commit). Corrected.
