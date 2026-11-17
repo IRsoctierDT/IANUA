@@ -33,6 +33,21 @@ Two checks, both fail-closed:
   must come from ``uv.lock`` so that a regenerated lock can only ever narrow
   what ``uv.lock`` already authorised.
 
+  **The grammar is checked on the text pip will see, not on the text Python
+  happens to decode** (:func:`decoded`). pip's requirements reader
+  (``pip._internal.req.req_file._decode_req_file``) honours a byte-order mark
+  and a PEP 263 ``coding[:=]`` declaration in either of the first two lines,
+  and falls back to the locale encoding when UTF-8 fails. Found by review on
+  #347 and measured with pip 26.2.1: prepending ``# coding: unicode_escape``
+  and a comment holding the literal text ``\n--extra-index-url https://...``
+  to the committed dev lock left this checker at exit 0, while pip decoded
+  the escape into a newline and read ``--extra-index-url`` as its first
+  directive. So a lock must carry no BOM and no encoding declaration (any
+  line, stricter than pip's two), must decode as strict UTF-8, and may
+  contain no control character but ``\n``. Under those conditions pip
+  decodes the same bytes to the same string and splits it with the same
+  ``str.splitlines()``, so the lines checked here are the lines pip reads.
+
 It performs **no network access and no resolution** and imports only the
 standard library, so it cannot produce false failures from a newer release
 appearing on PyPI, and it can run before anything is installed. CI runs
@@ -50,6 +65,7 @@ file was missing or ``uv.lock`` was unreadable.
 from __future__ import annotations
 
 import argparse
+import codecs
 import re
 import sys
 import tomllib
@@ -78,6 +94,21 @@ _HASH_LINE = re.compile(r"^\s+--hash=sha256:(?P<digest>[0-9a-f]{64})(?P<cont>\s*
 #: The characters a PEP 508 environment marker needs here. ``--`` is refused
 #: separately: it is how an option would start, and no marker contains it.
 _MARKER_CHARS = re.compile(r"^[A-Za-z0-9_.'\" <>=!~(),-]+$")
+#: pip's own PEP 263 pattern (``req_file.PEP263_ENCODING_RE``), searched here
+#: on every line rather than pip's first two: no lock needs one anywhere.
+_ENCODING_DECLARATION = re.compile(rb"coding[:=]\s*([-\w.]+)")
+#: Every byte-order mark pip strips (``req_file.BOMS``). UTF-8's is three
+#: bytes; the UTF-16 marks are prefixes of the UTF-32 LE one, so any match
+#: is refused regardless of order.
+_BOMS = (
+    codecs.BOM_UTF8,
+    codecs.BOM_UTF32,
+    codecs.BOM_UTF32_BE,
+    codecs.BOM_UTF32_LE,
+    codecs.BOM_UTF16,
+    codecs.BOM_UTF16_BE,
+    codecs.BOM_UTF16_LE,
+)
 
 
 def _normalise(name: str) -> str:
@@ -120,6 +151,40 @@ def uv_lock_hashes(uv_lock: Path) -> dict[tuple[str, str], frozenset[str]]:
     return {key: frozenset(value) for key, value in hashes.items()}
 
 
+def decoded(lockfile: Path) -> tuple[str | None, list[str]]:
+    """Return ``(text, problems)``: the text pip would read, or ``None`` and why not.
+
+    ``text`` is returned only when pip's decoding is provably the same as a
+    strict UTF-8 decode — no byte-order mark, no encoding declaration, valid
+    UTF-8, and no control character other than ``\\n`` — so that every
+    later check runs on exactly the lines pip will parse.
+    """
+    where = lockfile.name
+    data = lockfile.read_bytes()
+    problems: list[str] = []
+    if any(data.startswith(bom) for bom in _BOMS):
+        problems.append(f"{where}: starts with a byte-order mark (pip would re-decode the file)")
+    for number, line in enumerate(data.split(b"\n"), 1):
+        if _ENCODING_DECLARATION.search(line):
+            problems.append(
+                f"{where}:{number}: an encoding declaration (pip would decode the file with it)"
+            )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        problems.append(
+            f"{where}: not valid UTF-8 at byte {exc.start} (pip would guess an encoding)"
+        )
+        return None, problems
+    for number, text_line in enumerate(text.split("\n"), 1):
+        if any(ord(char) < 0x20 or 0x7F <= ord(char) < 0xA0 for char in text_line):
+            problems.append(f"{where}:{number}: a control character other than a newline")
+            break
+    if problems:
+        return None, problems
+    return text, []
+
+
 def drift(lockfile: Path, uv_versions: dict[str, str]) -> list[str]:
     """Return human-readable drift messages for ``lockfile`` vs ``uv.lock``.
 
@@ -127,7 +192,8 @@ def drift(lockfile: Path, uv_versions: dict[str, str]) -> list[str]:
     package is absent from ``uv.lock`` entirely. An empty list means consistent.
     """
     problems: list[str] = []
-    for line in lockfile.read_text(encoding="utf-8").splitlines():
+    # Undecodable bytes are integrity()'s to report; here they must not crash.
+    for line in lockfile.read_bytes().decode("utf-8", errors="replace").splitlines():
         match = _PIN_RE.match(line)
         if not match:
             continue
@@ -155,7 +221,9 @@ def integrity(lockfile: Path, uv_hashes: dict[tuple[str, str], frozenset[str]] |
     stale one on an unrepaired dependency PR, whose superseded versions are by
     definition absent from ``uv.lock``.
     """
-    problems: list[str] = []
+    text, problems = decoded(lockfile)
+    if text is None:
+        return problems
     where = lockfile.name
     current: tuple[str, str] | None = None
     current_hashes = 0
@@ -165,7 +233,7 @@ def integrity(lockfile: Path, uv_hashes: dict[tuple[str, str], frozenset[str]] |
         if current is not None and current_hashes == 0:
             problems.append(f"{where}: {current[0]}=={current[1]} carries no --hash")
 
-    for number, line in enumerate(lockfile.read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             if continued:

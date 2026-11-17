@@ -105,6 +105,10 @@ All notable changes to this project. Versions correspond to git tags.
   comment, a `name==version [; marker]` pin or a `--hash=sha256:` line; every pin must be
   hashed; every hash must be one `uv.lock` records. An `--extra-index-url`, `--find-links`,
   `-r` or `@ https://` line used to pass. CI runs `--syntax-only` before installing from a lock.
+  The grammar is checked on the bytes pip decodes: a byte-order mark, an encoding declaration,
+  invalid UTF-8 or a control character is refused, because pip honours the first two and
+  `# coding: unicode_escape` could otherwise turn a comment into an `--extra-index-url`
+  (found by review on #347; tested against pip's own decoder).
 - **`scripts/refresh_locks.py` runs `uv pip compile --no-build` and keeps only `uv.lock`'s
   hashes.** `requirements.lock` loses 288 hashes for CPython 3.9/3.10 wheels; every pin and
   every SBOM component is unchanged.

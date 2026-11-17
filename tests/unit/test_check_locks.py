@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_locks import drift, integrity, main, uv_lock_hashes, uv_lock_versions
+from scripts.check_locks import decoded, drift, integrity, main, uv_lock_hashes, uv_lock_versions
 
 _UV_LOCK = """
 version = 1
@@ -217,3 +217,81 @@ def test_the_shipped_locks_pass_the_full_check() -> None:
     # The committed artifacts themselves, not a fixture: a regeneration that
     # reintroduced a foreign hash or an option line turns this red locally.
     assert main([]) == 0
+
+
+# --- the bytes pip decodes, not the text Python happens to read ------------
+# Found by review on #347: pip honours a BOM and a PEP 263 declaration, so a
+# comment can decode into a directive the grammar above never saw.
+
+_UNICODE_ESCAPE = (
+    "# coding: unicode_escape\n# harmless \\n--extra-index-url https://example.invalid/simple\n"
+)
+
+
+def _bytes_lock(tmp_path: Path, data: bytes) -> list[str]:
+    hashes = uv_lock_hashes(_write(tmp_path, "uv.lock", _UV_LOCK_HASHED))
+    lock = tmp_path / "requirements.lock"
+    lock.write_bytes(data)
+    return integrity(lock, hashes)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "header",
+    [
+        _UNICODE_ESCAPE,
+        "# -*- coding: latin-1 -*-\n",
+        "# vim: set fileencoding=utf-16 :\n",
+        "#coding=utf-7\n",
+    ],
+)
+def test_an_encoding_declaration_is_refused(tmp_path: Path, header: str) -> None:
+    problems = _bytes_lock(tmp_path, (header + _GOOD_BODY).encode())
+    assert any("encoding declaration" in p for p in problems), problems
+
+
+@pytest.mark.unit
+def test_an_encoding_declaration_is_refused_past_pips_two_lines(tmp_path: Path) -> None:
+    # pip reads only the first two lines for it; refusing everywhere costs nothing.
+    body = _GOOD_BODY + "# coding: latin-1\n"
+    assert any("encoding declaration" in p for p in _bytes_lock(tmp_path, body.encode()))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xef\xbb\xbf" + _GOOD_BODY.encode(),
+        _GOOD_BODY.encode("utf-16"),
+        _GOOD_BODY.encode("utf-32"),
+    ],
+    ids=["utf-8-bom", "utf-16", "utf-32"],
+)
+def test_a_byte_order_mark_is_refused_without_crashing(tmp_path: Path, data: bytes) -> None:
+    problems = _bytes_lock(tmp_path, data)
+    assert any("byte-order mark" in p for p in problems), problems
+    uv = _write(tmp_path, "uv.lock", _UV_LOCK_HASHED)
+    assert main(["--uv-lock", str(uv), "--lock", str(tmp_path / "requirements.lock")]) == 1
+
+
+@pytest.mark.unit
+def test_invalid_utf8_is_refused(tmp_path: Path) -> None:
+    # pip would fall back to the locale encoding and see different text.
+    problems = _bytes_lock(tmp_path, b"# caf\xe9\n" + _GOOD_BODY.encode())
+    assert any("not valid UTF-8" in p for p in problems), problems
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("char", ["\r", "\x0c", "\x00", "\x1b", "\x85", "\t"])
+def test_a_control_character_is_refused(tmp_path: Path, char: str) -> None:
+    body = _GOOD_BODY.replace("# header comment", f"# header{char}comment")
+    assert any("control character" in p for p in _bytes_lock(tmp_path, body.encode()))
+
+
+@pytest.mark.unit
+def test_non_ascii_text_in_a_comment_is_allowed(tmp_path: Path) -> None:
+    # The shipped headers carry an em dash; UTF-8 decodes it the same way pip does.
+    body = _GOOD_BODY.replace("# header comment", "# header \u2014 comment")
+    assert _bytes_lock(tmp_path, body.encode()) == []
+    text, problems = decoded(tmp_path / "requirements.lock")
+    assert problems == [] and text is not None and "\u2014" in text

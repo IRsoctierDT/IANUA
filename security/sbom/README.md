@@ -259,7 +259,11 @@ conflicts resolved by text are how #346 kept a stale `ruff` pin in `uv.lock`.
   requirements file is a small command language — `--extra-index-url`,
   `--find-links`, `-r`, `@ https://` — and the version check alone could see
   none of it. CI's static-analysis job runs the syntax half (`--syntax-only`)
-  **before** it installs from `requirements-dev.lock`.
+  **before** it installs from `requirements-dev.lock`. The check runs on the
+  text **pip** will read: a byte-order mark, an encoding declaration, invalid
+  UTF-8 or a control character is refused, since pip honours the first two —
+  `# coding: unicode_escape` could otherwise turn a comment into a directive
+  (`tests/security/test_lock_pip_parity.py`).
 
 > The **gate stays read-only**: CI never commits. The write lives in a separate
 > workflow, `dependabot-derived.yml`, bounded as described in
