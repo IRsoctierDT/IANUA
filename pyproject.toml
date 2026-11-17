@@ -61,7 +61,7 @@ dashboard = [
   # non-synthetic classification is a hard denial (dashboard/auth_gate.py).
   "authlib>=1.3.2",
   "qdrant-client>=1.20.0",
-  "sentence-transformers>=6.2.0",
+  "sentence-transformers>=6.3.0",
 ]
 
 pdf = [
