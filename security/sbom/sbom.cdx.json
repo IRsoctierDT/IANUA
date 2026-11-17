@@ -294,11 +294,11 @@
       "purl": "pkg:pypi/hyperframe@6.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/hypothesis@6.170.14",
+      "bom-ref": "pkg:pypi/hypothesis@6.170.15",
       "name": "hypothesis",
       "type": "library",
-      "version": "6.170.14",
-      "purl": "pkg:pypi/hypothesis@6.170.14"
+      "version": "6.170.15",
+      "purl": "pkg:pypi/hypothesis@6.170.15"
     },
     {
       "bom-ref": "pkg:pypi/identify@2.6.19",
@@ -812,11 +812,11 @@
       "purl": "pkg:pypi/rpds-py@2026.5.1"
     },
     {
-      "bom-ref": "pkg:pypi/ruff@0.17.4",
+      "bom-ref": "pkg:pypi/ruff@0.17.5",
       "name": "ruff",
       "type": "library",
-      "version": "0.17.4",
-      "purl": "pkg:pypi/ruff@0.17.4"
+      "version": "0.17.5",
+      "purl": "pkg:pypi/ruff@0.17.5"
     },
     {
       "bom-ref": "pkg:pypi/safetensors@0.8.0",
