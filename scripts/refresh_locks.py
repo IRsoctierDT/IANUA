@@ -18,10 +18,24 @@ feeds them to ``uv pip compile`` as a constraints file, preserves each lock's
 explanatory header comment, and fails closed by running the drift checker over
 the result. Re-running it is idempotent.
 
-Security considerations: all inputs are local, trusted repository files;
-subprocesses are invoked with fixed argument vectors (never a shell); the only
-network access is ``uv``'s sanctioned resolution against PyPI (AGENTS.md §7
-supply-chain gate). The script writes only the two derived lockfiles.
+Every hash written is one ``uv.lock`` recorded (:func:`restrict_hashes`).
+``uv pip compile --generate-hashes`` emits a hash for *every* file PyPI serves
+for a version — measured on 2026-11-17, 288 of ``requirements.lock``'s 2184
+hashes were wheels for CPython 3.9 and 3.10, which ``uv.lock`` omits because
+``requires-python`` is ``>=3.11``. Those extra hashes made the derived lock a
+function of what PyPI happened to serve on the day it was compiled rather than
+of ``uv.lock``, and left ``scripts/check_locks.py`` unable to require that a
+derived hash came from ``uv.lock``. Intersecting closes both.
+
+Security considerations: all inputs are local repository files; subprocesses
+are invoked with fixed argument vectors (never a shell); the only network
+access is ``uv``'s sanctioned resolution against PyPI (AGENTS.md §7
+supply-chain gate). ``uv pip compile`` runs with ``--no-build``, so
+regeneration reads published metadata and **never executes a package's build
+backend** — which is what makes it safe to run unattended on a dependency
+update (``.github/workflows/dependabot-derived.yml``): a dependency that needs
+building to be resolved fails the refresh closed rather than running its code.
+The script writes only the two derived lockfiles.
 
 Exit codes: ``0`` success · ``1`` regeneration or drift check failed ·
 ``2`` a required input was missing.
@@ -30,6 +44,7 @@ Exit codes: ``0`` success · ``1`` regeneration or drift check failed ·
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess  # nosec B404 — fixed argv, shell=False, trusted local tooling (uv)
 import sys
 import tempfile
@@ -39,6 +54,11 @@ from pathlib import Path
 from packaging.markers import Marker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:  # script may run from anywhere
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.check_locks import uv_lock_hashes  # noqa: E402
+
 SBOM_DIR = REPO_ROOT / "security" / "sbom"
 
 #: PEP 508 marker environment for the SBOM/SCA deployment target (Linux/3.12).
@@ -108,6 +128,60 @@ def target_pins(uv_lock: Path, project_name: str) -> dict[str, str]:
     return pins
 
 
+_PIN_START = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)")
+_HASH_ITEM = re.compile(r"^\s+--hash=sha256:(?P<digest>[0-9a-f]{64})\s*\\?$")
+
+
+def _normalise(name: str) -> str:
+    """PEP 503 name normalisation (matches ``scripts/check_locks.py``)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def restrict_hashes(body: str, uv_hashes: dict[tuple[str, str], frozenset[str]]) -> str:
+    """Return ``body`` with every hash ``uv.lock`` does not record removed.
+
+    ``body`` is ``uv pip compile --generate-hashes --no-header --no-annotate``
+    output: blocks of a ``name==version [; marker] \\`` line followed by
+    indented ``--hash=sha256:...`` lines. Each block is rebuilt from its pin
+    line (continuation stripped) and the surviving hashes, in their original
+    order, with continuations re-attached so only the last line of a block
+    lacks one.
+
+    Fails closed with ``ValueError`` on a line that is neither a pin nor a
+    sha256 hash (the compile emitted something this function does not model),
+    and on a pin left with no hash at all (``uv.lock`` records no file for that
+    version, so ``pip install --require-hashes`` could not install it).
+    """
+    blocks: list[tuple[str, tuple[str, str], list[str]]] = []
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        hash_match = _HASH_ITEM.match(line)
+        if hash_match:
+            if not blocks:
+                raise ValueError("a --hash line precedes every pin")
+            blocks[-1][2].append(hash_match.group("digest"))
+            continue
+        pin_match = _PIN_START.match(line)
+        if pin_match is None:
+            raise ValueError(f"unexpected line in compiled output: {line[:60]!r}")
+        key = (_normalise(pin_match.group("name")), pin_match.group("version"))
+        blocks.append((line.rstrip().removesuffix("\\").rstrip(), key, []))
+
+    out: list[str] = []
+    for pin_line, key, digests in blocks:
+        allowed = uv_hashes.get(key, frozenset())
+        kept = [digest for digest in digests if digest in allowed]
+        if not kept:
+            raise ValueError(f"{key[0]}=={key[1]}: no hash survives restriction to uv.lock")
+        out.append(f"{pin_line} \\")
+        out.extend(
+            f"    --hash=sha256:{digest}" + (" \\" if index < len(kept) - 1 else "")
+            for index, digest in enumerate(kept)
+        )
+    return "\n".join(out) + "\n"
+
+
 def _run(argv: list[str]) -> None:
     """Run ``argv`` (no shell), raising ``CalledProcessError`` on failure."""
     subprocess.run(argv, check=True)  # noqa: S603  # nosec B603 - fixed argv, shell=False
@@ -142,6 +216,10 @@ def refresh(uv_lock: Path, sbom_dir: Path, project_name: str) -> None:
                 "3.12",
                 "--no-header",
                 "--no-annotate",
+                "--quiet",  # the lock is written to -o; do not echo it to stdout
+                # Never run a package's build backend: resolve from published
+                # metadata only. A dependency that needs building fails closed.
+                "--no-build",
                 "-c",
                 str(constraints),
                 "-o",
@@ -149,7 +227,9 @@ def refresh(uv_lock: Path, sbom_dir: Path, project_name: str) -> None:
             ]
         )
         requirements_lock.write_text(
-            req_header + compiled.read_text(encoding="utf-8"), encoding="utf-8"
+            req_header
+            + restrict_hashes(compiled.read_text(encoding="utf-8"), uv_lock_hashes(uv_lock)),
+            encoding="utf-8",
         )
 
         exported = Path(tmp) / "requirements-dev.lock.body"

@@ -42,7 +42,7 @@ and byte-for-byte reproducible for a fixed timestamp. All 92 npm components are
 | File | Format | Scope | Source |
 |---|---|---|---|
 | `../../uv.lock` | uv lock (TOML) | **source of truth** — universal, hashed, all extras (143 pkgs) | `uv lock` from `pyproject.toml` |
-| `requirements.lock` | pip requirements (hashed) | 138 Linux/3.12 deps (every extra: `[dev,dashboard,fuzz]`, incl. CUDA) | `scripts/refresh_locks.py` (constrained `uv pip compile`) |
+| `requirements.lock` | pip requirements (hashed) | 138 Linux/3.12 deps (every extra: `[dev,dashboard,fuzz]`, incl. CUDA); every hash is one `uv.lock` records | `scripts/refresh_locks.py` (constrained `uv pip compile --no-build`, hashes restricted to `uv.lock`) |
 | `requirements-dev.lock` | pip requirements (hashed) | 60 SHA-256 hash-pinned `[dev]` tools | `scripts/refresh_locks.py` (`uv export --extra dev`) |
 | `python.cdx.json` | CycloneDX 1.4 | 138 Python components | `pip-audit --disable-pip -r requirements.lock` |
 | `npm.cdx.json` | CycloneDX 1.5 | 92 npm components | `package-lock.json` (offline) |
@@ -89,12 +89,27 @@ network (to enrich with advisories).
 
 ## Implementation Steps (regeneration)
 
-Run from the repository root, using the project interpreter (pyenv 3.12.4):
+**On a Dependabot pull request you should not need to do anything:**
+`.github/workflows/dependabot-derived.yml` regenerates and commits the derived
+files (see [Automated repair](#automated-repair-on-dependabot-prs)). By hand —
+after editing `pyproject.toml` yourself, or while the repair App is not set up —
+it is one command, from the repository root in an environment with the `[dev]`
+toolchain and `uv` installed:
 
 ```bash
-# 0. (Only if dependencies changed) refresh uv.lock and the exported pip locks:
-uv lock                                                    # source of truth
-python scripts/refresh_locks.py   # regenerates + verifies both derived locks
+uv lock                              # only if you changed pyproject.toml
+python scripts/refresh_derived.py    # all five derived files; idempotent
+```
+
+`refresh_derived.py` runs the three steps below, re-runs `pip-audit` only when
+`requirements.lock`'s pins changed, moves the SBOM timestamp only when its
+content changed, and finishes with `scripts/check_locks.py`. On a tree that is
+already in sync it changes nothing. The steps, for reference:
+
+```bash
+# 0. Refresh the exported pip locks from uv.lock (--no-build; hashes restricted
+#    to the set uv.lock records; verifies itself with check_locks.py):
+python scripts/refresh_locks.py
 
 # 1. Emit the Python SBOM from the pinned lock. --disable-pip reads the hashed
 #    file directly (no resolver), so this is platform-independent — the Linux
@@ -143,6 +158,69 @@ python scripts/generate_sbom.py --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 Zero added cost: no new third-party dependency was introduced. `pip-audit` was
 already a required SCA gate; the npm path uses only the standard library.
 
+## Automated repair on Dependabot PRs
+
+Dependabot updates `pyproject.toml` / `uv.lock` (or `package-lock.json`) and
+nothing else, so before this workflow existed **seven of seven** Python
+Dependabot pull requests between #292 and #345 failed the `sbom-sync` gate and
+needed a hand-made regeneration commit, the `dev-toolchain` group could never
+auto-merge as `.github/dependabot.yml` promises, and #346 then broke
+`uv lock --check` when `main` was merged into it by hand.
+
+`.github/workflows/dependabot-derived.yml` closes that loop on every
+same-repository `dependabot/uv/` and `dependabot/npm_and_yarn/` pull request,
+in two jobs:
+
+| Job | Holds | Does |
+|---|---|---|
+| `regenerate` | **no** write credential (`contents: read`, no secrets) | Refuses a PR that changes anything but the four manifests; runs `uv lock --check`; installs the toolchain from the **merge base's** hash-pinned lock; runs `scripts/refresh_derived.py`; uploads the diff of the five derived files as the `derived-artifacts` artifact. |
+| `commit` | a GitHub **App** token: this repository, `contents: write`, nothing else, revoked at job end | Runs only GitHub's own actions. Refuses a patch touching any other path or creating/deleting/renaming a file; validates with **`main`'s** `scripts/check_locks.py` and a CycloneDX parse; then commits through GraphQL `createCommitOnBranch` with `expectedHeadOid`, so the commit is refused if the branch moved and is signed by GitHub. |
+
+Both jobs run only when the PR author, the run's actor and its triggering actor
+are all `dependabot[bot]`. The CI gate is **unchanged and still read-only**: it
+re-verifies every file this workflow commits. `tests/security/test_dependabot_derived_workflow.py`
+pins the split, the gate, the token's scope and the path allow-lists, and is
+driven against twelve planted weakenings.
+
+**Why an App and not `GITHUB_TOKEN`.** A commit made with `GITHUB_TOKEN` does not
+trigger workflows, so the required checks would never run on the repaired
+commit and the PR would sit blocked. An App installation token's commit is an
+ordinary `pull_request: synchronize`.
+
+### One-time setup (owner)
+
+The App's private key is a credential, so this is the owner's to do
+(AGENTS.md §5.1). Until it is done the `commit` job fails with instructions and
+writes nothing; the `derived-artifacts` patch can be applied by hand
+(`git apply derived.patch`) or the command above run locally.
+
+1. **Create the App:** GitHub → *Settings* → *Developer settings* → *GitHub Apps* →
+   *New GitHub App*. Any name (for example `ianua-derived-repair`); homepage URL:
+   this repository. Clear **Webhook → Active**. Under *Repository permissions*
+   set **Contents: Read and write** and nothing else (*Metadata: Read-only* is
+   added automatically). *Where can this GitHub App be installed?* → **Only on
+   this account**. Create it.
+2. **Keys:** on the App's page note the **Client ID**, then *Generate a private
+   key* (a `.pem` file downloads).
+3. **Install it on this repository only:** *Install App* → your account →
+   **Only select repositories** → `IANUA`.
+4. **Store both as Dependabot secrets** (not Actions secrets — a
+   Dependabot-triggered run can read only Dependabot secrets): repository
+   *Settings* → *Secrets and variables* → *Dependabot* → *New repository secret*:
+   - `DERIVED_REPAIR_APP_CLIENT_ID` — the Client ID;
+   - `DERIVED_REPAIR_APP_PRIVATE_KEY` — the entire contents of the `.pem` file.
+5. Delete the downloaded `.pem` (or move it into your password manager). To revoke
+   later, uninstall the App or delete either secret; the workflow then stops
+   committing and fails closed.
+
+### When a Dependabot PR conflicts with `main`
+
+Once the repair has committed, the PR carries a commit that is not Dependabot's,
+and Dependabot no longer rebases it by itself. **Comment `@dependabot recreate`**:
+Dependabot rebuilds the branch from current `main` and the workflow repairs it
+again. **Never merge `main` into a Dependabot branch by hand** — lockfile
+conflicts resolved by text are how #346 kept a stale `ruff` pin in `uv.lock`.
+
 ## SBOM attestation & drift prevention
 
 - **Provenance:** on push to `main` the `build` job binds the built distributions
@@ -171,20 +249,29 @@ already a required SCA gate; the npm path uses only the standard library.
   disagree with `uv.lock` (`scripts/check_locks.py`) or if `sbom.cdx.json` is not
   regenerated from the committed lock. So a Dependabot bump that updates `uv.lock`
   without refreshing the locks/SBOM is **blocked**, not silently merged.
+- **Lock integrity:** `check_locks.py` also allow-lists the shape of every line
+  (comment, `name==version [; marker]`, `--hash=sha256:<64 hex>`), requires a
+  hash on every pin, and requires each hash to be one `uv.lock` records. A
+  requirements file is a small command language — `--extra-index-url`,
+  `--find-links`, `-r`, `@ https://` — and the version check alone could see
+  none of it. CI's static-analysis job runs the syntax half (`--syntax-only`)
+  **before** it installs from `requirements-dev.lock`.
 
-> This is a **read-only gate**, deliberately chosen over an auto-committing,
-> write-scoped workflow (which would need `pull_request_target` / elevated tokens
-> on dependency PRs). The maintainer regenerates locally (commands above); CI
-> verifies. Auto-commit can be layered on later if the convenience is worth the
-> elevated trust surface.
+> The **gate stays read-only**: CI never commits. The write lives in a separate
+> workflow, `dependabot-derived.yml`, bounded as described in
+> [Automated repair](#automated-repair-on-dependabot-prs): no
+> `pull_request_target`, no write on `GITHUB_TOKEN`, the write credential only
+> in a job that runs GitHub's own code and `main`'s validator, and every file it
+> commits re-verified by this gate.
 
 ## Future Enhancements
 
-1. **Auto-commit the regenerated SBOM** on Dependabot PRs (if the write-scoped
-   workflow trust surface is accepted) — turning the drift *gate* into drift
-   *repair*.
+1. **Keep repaired Dependabot PRs current with `main` without a comment.** Today
+   a repaired PR that conflicts needs `@dependabot recreate` (see above).
 
-> **Done:** `uv.lock` as the dependency source of truth (`uv lock --check` gate);
+> **Done:** drift *repair* on Dependabot PRs (`dependabot-derived.yml`, one
+> regeneration command `scripts/refresh_derived.py`, and lock-integrity checks
+> in `check_locks.py`); `uv.lock` as the dependency source of truth (`uv lock --check` gate);
 > `requirements.lock` hash-pinned for the **Linux/3.12 deployment target** (SBOM
 > includes the CUDA stack); SBOM generated with `pip-audit --disable-pip`
 > (platform-independent, byte-reproducible); a CI gate that fails on newly

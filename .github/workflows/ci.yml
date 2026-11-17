@@ -101,6 +101,17 @@ jobs:
         run: uv lock --check
       - name: Release version surfaces are synchronized
         run: python scripts/check_version_sync.py
+      - name: Derived pip locks are well-formed and fully hashed
+        # BEFORE the install below, which feeds requirements-dev.lock to pip in
+        # a job with repository access. A requirements file is a small command
+        # language (`--extra-index-url`, `--find-links`, `-r`, `@ https://`),
+        # and the version check alone could not see any of it, so this
+        # allow-lists the line shapes and requires a hash on every pin.
+        # Syntax only: the comparison with uv.lock (versions, and every hash
+        # being one uv.lock records) stays in the sbom-sync job, so a stale
+        # lock on an unrepaired Dependabot PR still gets its tests run here.
+        # Standard library only: it runs on the runner's Python, pre-install.
+        run: python scripts/check_locks.py --syntax-only
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}

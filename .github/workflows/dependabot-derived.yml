@@ -1,0 +1,322 @@
+# dependabot-derived.yml — regenerate the derived locks + SBOM on Dependabot PRs.
+#
+# WHY. Dependabot updates pyproject.toml / uv.lock (or package-lock.json) and
+# nothing else, while five committed files are derived from them:
+# security/sbom/{requirements.lock, requirements-dev.lock, python.cdx.json,
+# npm.cdx.json, sbom.cdx.json}. CI's "SBOM & locks in sync with uv.lock" gate
+# rightly refuses a PR whose derived files are stale, so EVERY Python bump
+# failed it: measured on main, seven of seven Dependabot PRs between #292 and
+# #345 needed a hand-made regeneration commit, the dev-toolchain group could
+# never auto-merge as dependabot.yml promises, and #346 then broke
+# `uv lock --check` when main was merged into it by hand (a uv.lock conflict
+# resolved by keeping the wrong side). This workflow turns the drift GATE into
+# drift REPAIR — security/sbom/README.md's first "Future Enhancement" — without
+# weakening the gate: CI still verifies every file this workflow commits.
+#
+# TRUST BOUNDARY. Two jobs, because a workflow token is job-scoped (the same
+# reasoning as scorecard.yml's split, tests/security/test_scorecard_boundary.py):
+#
+#   regenerate  NO write credential of any kind. Runs the network-facing
+#               tooling (uv's resolution against PyPI, pip-audit's advisory
+#               lookup) with `--no-build`, so no package build backend runs.
+#               Its only output is a patch, uploaded as a run artifact.
+#   commit      Holds the write, as a short-lived GitHub App installation token
+#               scoped to this repository and `contents: write` only. Runs only
+#               GitHub's own actions and MAIN's copy of scripts/check_locks.py
+#               (stdlib-only), never code from the PR. Refuses a patch that
+#               touches any path outside the five derived files, re-validates
+#               the result, and commits through the GraphQL
+#               createCommitOnBranch mutation with `expectedHeadOid`, so the
+#               commit is refused if the branch moved since it was regenerated,
+#               and GitHub signs it (Verified).
+#
+# WHY AN APP TOKEN, NOT GITHUB_TOKEN. A commit made with GITHUB_TOKEN does not
+# trigger workflows (documented GitHub behaviour), so the PR's required checks
+# would never run on the repaired commit and the PR would sit blocked. An App
+# installation token's push is an ordinary `pull_request: synchronize`. The App
+# is the OWNER's to create (AGENTS.md §5.1, secret handling: human performs);
+# until it exists this workflow regenerates, uploads the patch, and fails the
+# `commit` job with instructions — it never writes without it. Setup:
+# security/sbom/README.md, "Automated repair on Dependabot PRs".
+#
+# GATE. Both jobs run only when the PR's author, this run's actor, and whoever
+# (re-)triggered it are all dependabot[bot] — the triple check
+# dependabot-automerge.yml measured on #189, where author-only was not an
+# exclusion — and the head branch is a same-repository dependabot/uv/ or
+# dependabot/npm_and_yarn/ branch. The App's own push has the App as actor, so
+# it cannot re-trigger this workflow: no loop.
+#
+# CONSEQUENCE, stated: once this workflow commits, the PR carries a commit that
+# is not Dependabot's, and Dependabot no longer rebases it by itself. If the PR
+# later conflicts with main, comment `@dependabot recreate` — Dependabot
+# rebuilds the branch from main and this workflow runs again. NEVER merge main
+# into a Dependabot branch by hand: that is exactly how #346 broke.
+name: Dependabot derived artifacts
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+# Least privilege by default (AGENTS.md §3). No job here takes a write scope on
+# GITHUB_TOKEN; the one write is the App token minted in `commit`.
+permissions:
+  contents: read
+
+# No workflow-level `concurrency`, deliberately. A workflow-level group is
+# claimed when the RUN is created, before any job's `if:` is evaluated — the
+# hazard tests/security/test_workflow_triggers.py records for Pages. Here the
+# repair App's own commit fires `synchronize`, and that run (whose jobs all skip,
+# the actor being the App) would cancel the very run that just committed. The
+# group sits on the gated `regenerate` job instead, which a skipped job never
+# enters; `commit` needs no group, because `expectedHeadOid` refuses a commit to
+# a branch that moved.
+
+jobs:
+  regenerate:
+    name: Regenerate derived locks + SBOM (read-only)
+    # A newer Dependabot push supersedes an older regeneration of the same PR.
+    concurrency:
+      group: dependabot-derived-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.triggering_actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'dependabot/uv/') ||
+       startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Full history: the merge base with main is read below, so the tools
+          # and the scope check come from reviewed history, not the PR.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The PR changes only dependency manifests
+        # Dependabot edits manifests and lockfiles. If this PR touches anything
+        # else (scripts, workflows), the scripts run below would not be main's,
+        # so refuse rather than run them.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          merge_base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          echo "MERGE_BASE=$merge_base" >> "$GITHUB_ENV"
+          allowed=$'pyproject.toml\nuv.lock\npackage.json\npackage-lock.json'
+          git diff --name-only "$merge_base" "$HEAD_SHA" | while IFS= read -r path; do
+            if ! grep -qxF -- "$path" <<<"$allowed"; then
+              echo "::error::Dependabot PR changes $path, which is not a dependency manifest; not regenerating"
+              exit 1
+            fi
+          done
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          # The same exact version and github.com-sourced checksum as ci.yml's
+          # static-analysis job (see the reasoning there). Move all copies
+          # together; tests/security/test_uv_toolchain_pin.py checks each.
+          version: "0.13.7"
+          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          # No Actions cache: a cache entry is shared state another run could
+          # have written, and this job's output is committed.
+          enable-cache: false
+      - name: Dependabot's uv.lock is consistent with pyproject.toml
+        # Derived files computed from an inconsistent uv.lock would be wrong
+        # twice over; CI fails such a PR anyway, so stop here.
+        run: uv lock --check
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install the dev toolchain from main's reviewed lock, hash-pinned
+        # From the merge base, not the PR: on a dev-toolchain bump the PR's own
+        # requirements-dev.lock is the stale file being regenerated.
+        run: |
+          set -euo pipefail
+          git show "$MERGE_BASE:security/sbom/requirements-dev.lock" > "$RUNNER_TEMP/dev.lock"
+          pip install --require-hashes -r "$RUNNER_TEMP/dev.lock"
+      - name: Regenerate (scripts/refresh_derived.py)
+        run: python scripts/refresh_derived.py
+      - name: Package the diff (derived files only)
+        id: diff
+        run: |
+          set -euo pipefail
+          derived=(security/sbom/requirements.lock security/sbom/requirements-dev.lock
+                   security/sbom/python.cdx.json security/sbom/npm.cdx.json
+                   security/sbom/sbom.cdx.json)
+          # refresh_derived.py writes nothing else; verify rather than trust.
+          stray="$(git status --porcelain --untracked-files=all -- . "${derived[@]/#/:!}")"
+          if [ -n "$stray" ]; then
+            echo "::error::regeneration touched files outside the derived set:"
+            echo "$stray"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/derived"
+          git diff --binary -- "${derived[@]}" > "$RUNNER_TEMP/derived/derived.patch"
+          if [ -s "$RUNNER_TEMP/derived/derived.patch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Derived artifacts regenerated"
+              echo
+              git diff --stat -- "${derived[@]}"
+              echo
+              echo "Patch uploaded as the \`derived-artifacts\` artifact. Without the repair App,"
+              echo "apply it by hand: download it, then \`git apply derived.patch\` on this branch."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Derived artifacts already in sync; nothing to commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the patch
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: derived-artifacts
+          path: ${{ runner.temp }}/derived/derived.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  commit:
+    name: Commit regenerated artifacts (repair App)
+    needs: regenerate
+    # The gate again, in full: a dependant inherits it only while its `if:`
+    # names no status function, and repeating it costs nothing.
+    if: >-
+      needs.regenerate.outputs.changed == 'true' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.triggering_actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read   # GITHUB_TOKEN stays read-only; the write is the App token's
+    steps:
+      - name: The repair App is configured
+        # Dependabot-triggered runs read DEPENDABOT secrets, not Actions ones.
+        env:
+          HAS_CLIENT_ID: ${{ secrets.DERIVED_REPAIR_APP_CLIENT_ID != '' }}
+          HAS_KEY: ${{ secrets.DERIVED_REPAIR_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_CLIENT_ID" != "true" ] || [ "$HAS_KEY" != "true" ]; then
+            echo "::error::The derived-artifact repair App is not configured (Dependabot secrets DERIVED_REPAIR_APP_CLIENT_ID and DERIVED_REPAIR_APP_PRIVATE_KEY). Nothing was committed. Apply the 'derived-artifacts' patch from the regenerate job by hand, or regenerate locally with scripts/refresh_derived.py. Setup: security/sbom/README.md."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check out main's validator (never the PR's)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .derived-base
+          sparse-checkout: scripts/check_locks.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: derived-artifacts
+          path: ${{ runner.temp }}/derived
+      - name: Apply the patch, refusing anything outside the derived set
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/derived/derived.patch"
+          allowed=$'security/sbom/requirements.lock\nsecurity/sbom/requirements-dev.lock\nsecurity/sbom/python.cdx.json\nsecurity/sbom/npm.cdx.json\nsecurity/sbom/sbom.cdx.json'
+          # No file created, deleted, renamed or re-moded: --summary is empty.
+          if [ -n "$(git apply --summary "$patch")" ]; then
+            echo "::error::the patch creates, deletes, renames or re-modes a file"
+            exit 1
+          fi
+          # numstat quotes an unusual path, so a quoted path never matches.
+          git apply --numstat "$patch" | cut -f3 | while IFS= read -r path; do
+            if ! grep -qxF -- "$path" <<<"$allowed"; then
+              echo "::error::the patch touches $path, outside the derived set"
+              exit 1
+            fi
+          done
+          git apply --check "$patch"
+          git apply "$patch"
+          stray="$(git status --porcelain --untracked-files=no | grep -vxF -f <(sed 's/^/ M /' <<<"$allowed") || true)"
+          if [ -n "$stray" ]; then
+            echo "::error::unexpected working-tree changes after apply: $stray"
+            exit 1
+          fi
+      - name: Validate with main's check_locks.py and a CycloneDX parse
+        run: |
+          set -euo pipefail
+          python .derived-base/scripts/check_locks.py --uv-lock uv.lock \
+            --lock security/sbom/requirements.lock --lock security/sbom/requirements-dev.lock
+          python - <<'EOF'
+          import json, pathlib, sys
+          for name in ("python.cdx.json", "npm.cdx.json", "sbom.cdx.json"):
+              path = pathlib.Path("security/sbom") / name
+              if path.stat().st_size > 16 * 1024 * 1024:
+                  sys.exit(f"{path}: larger than 16 MiB")
+              doc = json.loads(path.read_text(encoding="utf-8"))
+              if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
+                  sys.exit(f"{path}: not a CycloneDX document")
+          print("derived files validated")
+          EOF
+      - name: Mint the repair App token (this repository, contents:write only)
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.DERIVED_REPAIR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DERIVED_REPAIR_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Commit through createCommitOnBranch (signed; refused if the branch moved)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python - > "$RUNNER_TEMP/commit.json" <<'EOF'
+          import base64, json, os, pathlib, subprocess
+          changed = subprocess.run(
+              ["git", "diff", "--name-only"], check=True, capture_output=True, text=True
+          ).stdout.split()
+          additions = [
+              {"path": p, "contents": base64.b64encode(pathlib.Path(p).read_bytes()).decode()}
+              for p in changed
+          ]
+          body = (
+              "Dependabot updated the dependency manifests but not the artifacts derived\n"
+              "from them, so CI's SBOM & locks gate would fail. Regenerated with\n"
+              "scripts/refresh_derived.py (refresh_locks --no-build, pip-audit, generate_sbom)\n"
+              "and validated with main's scripts/check_locks.py before this commit.\n\n"
+              "Files:\n" + "".join(f"- {p}\n" for p in changed) + "\n"
+              f"Run: {os.environ['RUN_URL']}\n"
+          )
+          query = (
+              "mutation($input: CreateCommitOnBranchInput!) {"
+              " createCommitOnBranch(input: $input) { commit { oid url } } }"
+          )
+          print(json.dumps({"query": query, "variables": {"input": {
+              "branch": {
+                  "repositoryNameWithOwner": os.environ["REPOSITORY"],
+                  "branchName": os.environ["BRANCH"],
+              },
+              "expectedHeadOid": os.environ["EXPECTED_HEAD"],
+              "message": {
+                  "headline": "chore(deps): regenerate derived locks + SBOM",
+                  "body": body,
+              },
+              "fileChanges": {"additions": additions},
+          }}}))
+          EOF
+          gh api graphql --input "$RUNNER_TEMP/commit.json" \
+            --jq '.data.createCommitOnBranch.commit | "committed \(.oid) \(.url)"'
