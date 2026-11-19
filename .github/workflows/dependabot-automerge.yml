@@ -60,9 +60,20 @@ jobs:
     # the group was `runtime`. Now that `dev-toolchain` actually matches
     # packages, that step is reachable — hence this gate.
     #
-    # Fail-closed: requiring all three means a human-touched Dependabot PR
-    # simply does not auto-merge. The human merges it themselves, which is the
-    # documented policy for anything a human has had a hand in.
+    # What the gate decides, precisely: who may ARM auto-merge — not what may
+    # merge once it is armed. A human push before this run means it never arms.
+    # But it arms on the `opened` run, before anyone else can push, and GitHub
+    # keeps it armed across later pushes by anyone with write access, so a
+    # commit added afterwards merges once the required checks pass. Measured on
+    # #345: a hand-made "regenerate pip locks + SBOM" commit was pushed after
+    # auto-merge was armed, and the PR was merged by github-actions[bot]. An
+    # earlier version of this comment said a human-touched PR "simply does not
+    # auto-merge", which was true only of a touch that came first.
+    #
+    # dependabot-derived.yml's repair commit relies on that same behaviour, and
+    # is acceptable for the reason the hand commit was: it changes only the five
+    # files derived from uv.lock / package-lock.json, and the required checks
+    # re-verify every one of them. To stop an armed PR, disable auto-merge on it.
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.actor == 'dependabot[bot]' &&

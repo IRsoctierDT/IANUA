@@ -16,8 +16,12 @@ version: 2
 
 updates:
   # --- Python: managed via uv.lock (the dependency source of truth) ----------
-  # Dependabot updates uv.lock; regenerate the exported pip locks + SBOM from it
-  # (see security/sbom/README.md) when accepting a Python bump.
+  # Dependabot updates uv.lock only. The five files derived from it (the pip
+  # locks and the SBOM) are regenerated on the PR by
+  # .github/workflows/dependabot-derived.yml, or by hand with
+  # `python scripts/refresh_derived.py` (security/sbom/README.md). If a
+  # Dependabot PR conflicts with main, comment `@dependabot recreate`; never
+  # merge main into it by hand (#346 broke `uv lock --check` that way).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:

@@ -117,6 +117,15 @@ _STR, _BOOL = "tag:yaml.org,2002:str", "tag:yaml.org,2002:bool"
 #: a new or changed claim is a deliberate edit that fails here first.
 CONCURRENCY_GROUPS: dict[tuple[str, str], tuple[str, bool]] = {
     ("ci.yml", _WORKFLOW_LEVEL): ("ci-${{ github.ref }}", True),
+    # A newer Dependabot push supersedes an older regeneration of the same PR.
+    # On the gated job, NOT the workflow: the repair App's own commit fires a
+    # run whose jobs all skip, and a workflow-level group would let that run
+    # cancel the one that just committed (the Pages hazard above). Its literal
+    # prefix cannot spell a gated job's group (`pages`).
+    ("dependabot-derived.yml", "regenerate"): (
+        "dependabot-derived-${{ github.event.pull_request.number }}",
+        True,
+    ),
     ("pages.yml", "deploy"): ("pages", True),
     ("penthera.yml", _WORKFLOW_LEVEL): ("penthera-${{ github.ref }}", True),
     ("release-on-merge.yml", _WORKFLOW_LEVEL): ("release-on-merge", False),

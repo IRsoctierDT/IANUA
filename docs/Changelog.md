@@ -5,6 +5,17 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Dependabot PRs repair their own derived artifacts (`.github/workflows/dependabot-derived.yml`).**
+  On a `dependabot/uv/` or `dependabot/npm_and_yarn/` pull request, a credential-free job
+  regenerates the pip locks and SBOM, and a second job commits them with a GitHub App token
+  scoped to this repository and `contents: write`. It runs only GitHub's own actions and
+  `main`'s `check_locks.py`, and commits through `createCommitOnBranch` with `expectedHeadOid`.
+  It needs a one-time App setup by the owner (`security/sbom/README.md`); until then it
+  writes nothing and leaves the patch as a run artifact. Seven of seven recent Python
+  Dependabot PRs had needed a hand-made regeneration commit.
+- **`scripts/refresh_derived.py`: one idempotent command for all five derived files** (both pip
+  locks, `python.cdx.json`, `npm.cdx.json`, `sbom.cdx.json`). It re-runs `pip-audit` only when
+  the pins change and moves the SBOM timestamp only when its content changes.
 - **One app-wide dashboard access gate with OIDC sign-in (`dashboard/auth_gate.py`).**
   `app.py` and every script under `dashboard/pages/` call it before rendering; an AST test
   fails a script that does not. Identity is required when the classification is not
@@ -89,7 +100,31 @@ All notable changes to this project. Versions correspond to git tags.
   on first writing and is fixed. Boundary 8 stays closed; AGENTS.md §5 records what phases
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
+### Changed
+- **`scripts/check_locks.py` checks lock integrity, not only versions.** Every line must be a
+  comment, a `name==version [; marker]` pin or a `--hash=sha256:` line; every pin must be
+  hashed; every hash must be one `uv.lock` records. An `--extra-index-url`, `--find-links`,
+  `-r` or `@ https://` line used to pass. CI runs `--syntax-only` before installing from a lock.
+  The grammar is checked on the bytes pip decodes: a byte-order mark, an encoding declaration,
+  invalid UTF-8 or a control character is refused, because pip honours the first two and
+  `# coding: unicode_escape` could otherwise turn a comment into an `--extra-index-url`
+  (found by review on #347; tested against pip's own decoder).
+- **`scripts/refresh_locks.py` runs `uv pip compile --no-build` and keeps only `uv.lock`'s
+  hashes.** `requirements.lock` loses 288 hashes for CPython 3.9/3.10 wheels; every pin and
+  every SBOM component is unchanged.
+
 ### Fixed
+- **#346 failed `uv lock --check` after `main` was merged into it by hand.** The merge kept
+  the branch's `ruff ==0.17.4` line in `uv.lock` against `pyproject.toml`'s `==0.17.5`.
+  Re-locked on the branch. The rule is now written down: comment `@dependabot recreate`,
+  never merge `main` into a Dependabot branch.
+- **`main`'s `python.cdx.json` was stale after #346 merged.** It listed `ruff 0.17.4` and
+  `hypothesis 6.170.14` against a lock at `0.17.5` / `6.170.15`; the hand merge had kept the
+  branch's side of the file, and CI never read it. Regenerated, and `sbom-sync` now compares
+  its component list with a fresh `pip-audit`.
+- **`dependabot-automerge.yml`'s comment overstated its gate.** It said a human-touched PR
+  does not auto-merge; auto-merge arms on `opened` and survives later pushes (#345 was
+  merged by `github-actions[bot]` after a hand commit). Corrected.
 - **`.streamlit/secrets.toml` was not gitignored.** It holds the OIDC client secret and the
   cookie-signing secret. Ignored now; only the `.example` is tracked.
 - **The analytics page could not be signed in to.** It read `st.user` but nothing called
