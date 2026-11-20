@@ -22,6 +22,7 @@ from agents.detection_matcher_agent import DetectionMatcherAgent
 from agents.incident_report_agent import IncidentReportAgent
 from agents.knowledge_base_agent import KnowledgeBaseAgent
 from agents.mitre_mapper_agent import MitreMapperAgent
+from agents.policies.audit import AuditLogger
 from agents.response import ResponsePlanner
 from agents.risk_engine import RiskContribution, RiskEngine
 from agents.soc_analyst_agent import SocAnalystAgent
@@ -38,6 +39,7 @@ class OrchestratorAgent:
         generator: Generator | None = None,
         intel_store: IntelStore | None = None,
         intel_as_of: date | None = None,
+        screen_audit: AuditLogger | None = None,
     ) -> None:
         self.soc = SocAnalystAgent()
         self.mitre = MitreMapperAgent()
@@ -56,6 +58,10 @@ class OrchestratorAgent:
         # produced when a local model is reachable, and fails soft otherwise. Pass
         # an explicit generator to override, or set LLM_NARRATIVE=off to disable.
         self.generator = generator if generator is not None else resolve_generator()
+        # The audit chain for the prompt-injection screen on the narrative's input
+        # (agents/policies/injection_screen.py). The screen enforces either way; this
+        # is what makes its decisions evidence.
+        self.screen_audit = screen_audit
 
     def _verified_citations(
         self, soc_result: dict[str, Any], mitre_result: dict[str, Any]
@@ -136,6 +142,7 @@ class OrchestratorAgent:
             citations=citations,
             citations_verified=True,
             generator=self.generator,
+            screen_audit=self.screen_audit,
         )
 
         return {
@@ -239,6 +246,7 @@ class OrchestratorAgent:
             citations=citations,
             citations_verified=True,
             generator=self.generator,
+            screen_audit=self.screen_audit,
         )
 
         return {

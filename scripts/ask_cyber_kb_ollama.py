@@ -9,16 +9,48 @@ allow-list before any request, has a bounded timeout and fails closed -- no
 hard-coded host literal and no third-party HTTP client. Retrieved passages are
 untrusted content (DESIGN.md section 5, boundary 3); they reach the prompt and
 the printed answer only, never a tool call.
+
+Before the prompt is built, every retrieved passage crosses the prompt-injection
+screen (``agents/policies/injection_screen.py``) as *indirect* input. A flagged
+passage is withheld from the prompt and named on stderr. If every passage is
+withheld, nothing is sent. Each decision, allow or deny, is recorded to the audit
+chain at ``--audit``. ``--screen-report-only`` records without withholding; use it
+only during a deliberate staged rollout.
 """
 
+import argparse
 import sys
+from pathlib import Path
 from urllib import request as _rq
 
 from sentence_transformers import SentenceTransformer
 
+from agents.policies.audit import AuditLogger, signer_from_env
+from agents.policies.injection_screen import Segment, screen
+from agents.policies.principal import Principal
 from agents.tools.llm import OllamaGenerator
 from agents.tools.validation import ValidationError
 from rag.qdrant import make_client
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+#: Gitignored lab data (AGENTS.md section 4). Override with --audit.
+DEFAULT_SCREEN_AUDIT = REPO_ROOT / "data" / "rag" / "screen_audit.log"
+SCREEN_ACTOR = Principal("kb-answer")
+WITHHELD = "[passage withheld by the prompt-injection screen]"
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+parser.add_argument(
+    "--audit",
+    type=Path,
+    default=DEFAULT_SCREEN_AUDIT,
+    help="audit chain for the prompt-injection screen's decisions",
+)
+parser.add_argument(
+    "--screen-report-only",
+    action="store_true",
+    help="record what the screen would withhold, without withholding it (staged rollout only)",
+)
+args = parser.parse_args()
 
 MODEL = "qwen3:4b"
 COLLECTION = "cybersecurity_kb"
@@ -35,6 +67,11 @@ try:
 except ValidationError as exc:  # host outside the allow-list, bad scheme
     sys.exit(f"error: {exc}")
 
+try:
+    screen_audit = AuditLogger(args.audit, signer=signer_from_env())
+except ValueError as exc:  # unusable signing-key configuration
+    sys.exit(f"error: {exc}")
+
 question = input("Ask cybersecurity knowledge base: ")
 
 vector = embedder.encode(question).tolist()
@@ -45,18 +82,54 @@ results = client.query_points(
     limit=3,
 )
 
-context_blocks = []
-
+passages = []
 for point in results.points:
     # Same rule as search_cyber_kb.py: a non-dict payload, or a ``text`` that is
     # absent, null or not a str, contributes an empty passage instead of an
     # AttributeError, or a repr formatted into the prompt.
     payload = point.payload if isinstance(point.payload, dict) else {}
     text = payload.get("text")
+    passages.append((point, payload, text if isinstance(text, str) else ""))
+
+admitted = [True] * len(passages)
+if passages:
+    segments = []
+    for _, payload, text in passages:
+        label = payload.get("source")
+        segments.append(Segment(text, label if isinstance(label, str) else None))
+    try:
+        verdict = screen(
+            segments,
+            channel="indirect",
+            actor=SCREEN_ACTOR,
+            audit=screen_audit,
+            report_only=args.screen_report_only,
+        )
+    except ValidationError as exc:  # cannot screen or cannot record: send nothing
+        sys.exit(f"error: {exc}")
+    admitted = [verdict.admits(i) for i in range(len(passages))]
+    for i in verdict.flagged:
+        # No module-level name for the outcome: a lowercase name bound to string
+        # literals here joins tests/security/test_sql_provenance.py's protected set.
+        print(
+            f"note: passage {i + 1} from {passages[i][1].get('source', 'unknown')!r} matched "
+            f"the prompt-injection screen ({', '.join(verdict.verdicts[i].rule_ids)}): "
+            + ("recorded, not withheld (report-only)" if verdict.report_only else "withheld"),
+            file=sys.stderr,
+        )
+    if not any(admitted):
+        sys.exit(
+            "error: every retrieved passage was withheld by the prompt-injection screen; "
+            f"nothing was sent to the model (decisions recorded in {args.audit})"
+        )
+
+context_blocks = []
+
+for (point, payload, text), keep in zip(passages, admitted, strict=True):
     context_blocks.append(
         f"Source: {payload.get('source', 'unknown')}\n"
         f"Score: {point.score}\n"
-        f"Text:\n{text if isinstance(text, str) else ''}"
+        f"Text:\n{text if keep else WITHHELD}"
     )
 
 context = "\n\n---\n\n".join(context_blocks)
