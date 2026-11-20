@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:1f2a0893-517b-5e47-81fb-5b2c04a19abd",
+  "serialNumber": "urn:uuid:3e402105-2cdf-5931-af29-fea46f9dda05",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-17T09:10:33Z",
+    "timestamp": "2026-11-20T00:52:29Z",
     "tools": {
       "components": [
         {
@@ -84,11 +84,11 @@
       "purl": "pkg:pypi/attrs@26.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/authlib@1.9.6",
+      "bom-ref": "pkg:pypi/authlib@1.9.8",
       "name": "authlib",
       "type": "library",
-      "version": "1.9.6",
-      "purl": "pkg:pypi/authlib@1.9.6"
+      "version": "1.9.8",
+      "purl": "pkg:pypi/authlib@1.9.8"
     },
     {
       "bom-ref": "pkg:pypi/bandit@1.9.4",
