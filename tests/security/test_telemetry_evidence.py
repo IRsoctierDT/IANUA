@@ -1,0 +1,442 @@
+# SPDX-FileCopyrightText: 2026 Ivan Rozenblad
+# SPDX-License-Identifier: Apache-2.0
+
+"""Security tests for telemetry → evidence (``compliance/telemetry.py``).
+
+One test per way an auditor-facing statement goes wrong, each driven by the
+**real** writer where one exists — ``guarded.enforce``, the MCP sandbox's
+audit call, ``execution_approval.authorize`` — so a selector is pinned to what
+the shipped enforcement point records, not to what this file believes it
+records. Then the map loader's refusals, and the guarantee that a statement
+carries no content from any record.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from agents.policies import AuditLogger, HmacSigner, PolicyEngine
+from agents.policies.execution_approval import ApprovalError, ApprovalLedger, authorize
+from agents.tools.guarded import ToolBlockedError, enforce
+from compliance.telemetry import (
+    DEFAULT_MAP_PATH,
+    EvidenceMapError,
+    EvidenceStatement,
+    StatementStatus,
+    build_statements,
+    load_evidence_map,
+    parse_evidence_map,
+)
+
+SINCE = datetime(2026, 10, 1, tzinfo=UTC)
+UNTIL = datetime(2026, 11, 1, tzinfo=UTC)
+NOW = datetime(2026, 11, 20, tzinfo=UTC)
+IN_PERIOD = "2026-10-15T12:00:00+00:00"
+
+
+def _stamps(start: str = IN_PERIOD) -> Callable[[], str]:
+    base = datetime.fromisoformat(start)
+    n = 0
+
+    def clock() -> str:
+        nonlocal n
+        n += 1
+        return (base + timedelta(seconds=n)).isoformat()
+
+    return clock
+
+
+def _writer(path: Path, key: bytes, start: str = IN_PERIOD) -> AuditLogger:
+    return AuditLogger(path, clock=_stamps(start), signer=HmacSigner(key))
+
+
+def _statements(path: Path, key: bytes | None, **kw: object) -> dict[str, EvidenceStatement]:
+    reader = AuditLogger(path, signer=HmacSigner(key) if key else None)
+    stmts = build_statements(
+        reader,
+        load_evidence_map(),
+        since=SINCE,
+        until=UNTIL,
+        generated_at=NOW,
+        **kw,  # type: ignore[arg-type]
+    )
+    return {s.rule_id: s for s in stmts}
+
+
+def _gate(audit: AuditLogger, name: str, *, report_only: bool = False) -> None:
+    engine = PolicyEngine(allow=("read_kb",))
+    with contextlib.suppress(ToolBlockedError):
+        enforce(
+            action_class="read_only" if name == "read_kb" else "external_network",
+            name=name,
+            engine=engine,
+            audit=audit,
+            actor="agent/tester",
+            report_only=report_only,
+        )
+
+
+# ----------------------------------------------------------- 1. report-only
+
+
+def test_report_only_denials_are_observed_never_counted_as_blocked(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _gate(audit, "read_kb")
+    for _ in range(3):
+        _gate(audit, "fetch_url", report_only=True)  # would deny; enforce lets it run
+    stmt = _statements(tmp_path / "audit.log", key)["PEP-TOOL-GATE"]
+    assert stmt.status is StatementStatus.SUPPORTED
+    assert stmt.counts is not None
+    assert (stmt.counts.blocked, stmt.counts.held, stmt.counts.allowed) == (0, 0, 1)
+    assert stmt.counts.observed == 3
+    assert "3 further decisions were recorded in report-only mode" in stmt.render()
+
+
+def test_a_period_of_report_only_decisions_alone_is_no_evidence(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _gate(audit, "fetch_url", report_only=True)
+    stmt = _statements(tmp_path / "audit.log", key)["PEP-TOOL-GATE"]
+    assert stmt.status is StatementStatus.NO_EVIDENCE
+    assert "report-only" in stmt.reason
+
+
+# ------------------------------------------------- 2. non-policy "deny" lines
+
+
+def test_a_sandbox_exit_code_deny_is_never_a_blocked_tool_call(tmp_path: Path) -> None:
+    """The sandbox records ``decision="deny"`` for exit != 0 — a failure, not a block."""
+    from mcp.sandbox import SandboxConfig, SandboxRunner
+
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    runner = SandboxRunner(SandboxConfig(root=tmp_path), audit=audit)
+    runner._audit("lint", decision="deny", reason="exit=1")  # the shipped call, unpatched
+    runner._audit("lint", decision="deny", reason="timeout")
+    stmts = _statements(tmp_path / "audit.log", key)
+    assert all(s.status is StatementStatus.NO_EVIDENCE for s in stmts.values())
+    assert all(s.counts is not None and s.counts.blocked == 0 for s in stmts.values())
+
+
+# ----------------------------------------------------------- 3. zero ≠ none
+
+
+def test_an_empty_period_is_no_evidence_and_never_renders_zero_blocked(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key, start="2026-09-15T00:00:00+00:00")
+    _gate(audit, "fetch_url")  # before the period
+    for stmt in _statements(tmp_path / "audit.log", key).values():
+        assert stmt.status is StatementStatus.NO_EVIDENCE
+        assert "0 blocked" not in stmt.render()
+        assert "not a zero-block result" in stmt.render()
+
+
+def test_a_missing_chain_is_unsupported_not_empty(tmp_path: Path) -> None:
+    for stmt in _statements(tmp_path / "nowhere.log", os.urandom(32)).values():
+        assert stmt.status is StatementStatus.UNSUPPORTED
+        assert stmt.counts is None
+        assert "no audit chain exists" in stmt.reason
+
+
+# --------------------------------------------------- 4. integrity and signing
+
+
+def test_a_tampered_chain_yields_no_numbers_and_the_visitor_never_runs(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    path = tmp_path / "audit.log"
+    audit = _writer(path, key)
+    for _ in range(3):
+        _gate(audit, "fetch_url")
+    lines = path.read_text().splitlines(keepends=True)
+    lines[1] = lines[1].replace('"require_approval"', '"allow"')
+    path.write_text("".join(lines))
+
+    visited: list[object] = []
+    report = AuditLogger(path, signer=HmacSigner(key)).scan_verified(visited.append)
+    assert not report.intact
+    assert visited == []  # a reader cannot count a chain that failed
+
+    for stmt in _statements(path, key).values():
+        assert stmt.status is StatementStatus.UNSUPPORTED
+        assert stmt.counts is None
+        assert "failed verification" in stmt.reason
+        assert not re.search(r"\d+ (blocked|held|allowed)", stmt.render())
+
+
+def test_a_forged_head_signature_is_unsupported(tmp_path: Path) -> None:
+    """Rewrite + rehash is possible without the key; the head signature is not."""
+    key = os.urandom(32)
+    path = tmp_path / "audit.log"
+    audit = _writer(path, key)
+    _gate(audit, "fetch_url")
+    stmts = _statements(path, os.urandom(32))  # a verifier holding a different key
+    assert all(s.status is StatementStatus.UNSUPPORTED for s in stmts.values())
+
+
+def test_an_unsigned_chain_is_refused_by_default_and_disclosed_when_allowed(tmp_path: Path) -> None:
+    path = tmp_path / "audit.log"
+    audit = AuditLogger(path, clock=_stamps())
+    _gate(audit, "fetch_url")
+    refused = _statements(path, None)["PEP-TOOL-GATE"]
+    assert refused.status is StatementStatus.UNSUPPORTED
+    assert refused.counts is None
+    assert "unsigned" in refused.reason
+
+    allowed = _statements(path, None, allow_unsigned=True)["PEP-TOOL-GATE"]
+    assert allowed.status is StatementStatus.SUPPORTED
+    assert "head signature ABSENT" in allowed.render()
+
+
+def test_a_period_reaching_before_retention_is_refused(tmp_path: Path) -> None:
+    """Pruned records may fall inside the period, so its population is incomplete."""
+    key = os.urandom(32)
+    path = tmp_path / "audit.log"
+    audit = AuditLogger(
+        path, clock=_stamps(), signer=HmacSigner(key), max_bytes=4096, retain_segments=1
+    )
+    for _ in range(80):
+        _gate(audit, "fetch_url")
+    assert AuditLogger(path, signer=HmacSigner(key)).verify_report().checkpoint_seq is not None
+
+    for stmt in _statements(path, key).values():
+        assert stmt.status is StatementStatus.UNSUPPORTED
+        assert "retention" in stmt.reason
+
+    # A period that starts after the oldest retained record is complete again.
+    late = build_statements(
+        AuditLogger(path, signer=HmacSigner(key)),
+        load_evidence_map(),
+        since=datetime(2026, 10, 15, 12, 5, tzinfo=UTC),
+        until=UNTIL,
+        generated_at=NOW,
+    )
+    assert {s.status for s in late} <= {StatementStatus.SUPPORTED, StatementStatus.NO_EVIDENCE}
+
+
+# ----------------------------------------------------------- classification
+
+
+def test_an_unclassified_decision_makes_the_statement_unsupported(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _gate(audit, "read_kb")
+    audit.record(
+        actor="agent/tester",
+        action="tool:fetch_url",
+        action_class="external_network",
+        decision="quarantine",
+        reason="r",
+    )
+    stmt = _statements(tmp_path / "audit.log", key)["PEP-TOOL-GATE"]
+    assert stmt.status is StatementStatus.UNSUPPORTED
+    assert stmt.counts is None
+    assert "does not classify" in stmt.reason
+
+
+def test_a_naive_timestamp_cannot_be_placed_and_fails_closed(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    path = tmp_path / "audit.log"
+    audit = AuditLogger(path, clock=lambda: "2026-10-15T12:00:00", signer=HmacSigner(key))
+    _gate(audit, "fetch_url")
+    assert _statements(path, key)["PEP-TOOL-GATE"].status is StatementStatus.UNSUPPORTED
+
+
+def test_overlapping_rules_refuse_rather_than_double_count(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _gate(audit, "fetch_url")
+    raw = json.loads(DEFAULT_MAP_PATH.read_text())
+    twin = json.loads(json.dumps(raw["rules"][0]))
+    twin["id"] = "PEP-TOOL-GATE-TWIN"
+    raw["rules"].append(twin)
+    evidence_map = parse_evidence_map(json.dumps(raw).encode())
+    stmts = build_statements(
+        AuditLogger(tmp_path / "audit.log", signer=HmacSigner(key)),
+        evidence_map,
+        since=SINCE,
+        until=UNTIL,
+        generated_at=NOW,
+    )
+    by_id = {s.rule_id: s for s in stmts}
+    for rule_id in ("PEP-TOOL-GATE", "PEP-TOOL-GATE-TWIN"):
+        assert by_id[rule_id].status is StatementStatus.UNSUPPORTED
+        assert "overlap" in by_id[rule_id].reason
+
+
+def test_approval_refusals_from_the_real_gate_are_blocked_and_leak_nothing(tmp_path: Path) -> None:
+    """``authorize`` names the target in its record; the statement must not carry it."""
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    ledger = ApprovalLedger(tmp_path / "ledger.json")
+    target = "198.51.100.77"
+    for token in ("not-a-token", "also-not-a-token"):
+        with pytest.raises(ApprovalError):
+            authorize(
+                token,
+                capability="isolate_host",
+                target=target,
+                plan_id="plan-1",
+                approvers={},
+                ledger=ledger,
+                audit=audit,
+            )
+    # A containment outcome from a principal named like the gate must not count.
+    audit.record(
+        actor="approval/forged",
+        action=f"containment:isolate_host:{target}",
+        action_class="containment",
+        decision="allow",
+        reason="r",
+    )
+    stmts = _statements(tmp_path / "audit.log", key)
+    approval = stmts["PEP-EXEC-APPROVAL"]
+    assert approval.status is StatementStatus.SUPPORTED
+    assert approval.counts is not None
+    assert (approval.counts.blocked, approval.counts.allowed) == (2, 0)
+    for stmt in stmts.values():
+        dumped = json.dumps(stmt.to_dict())
+        for secret_ish in (
+            target,
+            "not-a-token",
+            "isolate_host",
+            "agent/tester",
+            "approval/forged",
+        ):
+            assert secret_ish not in dumped
+
+
+# ------------------------------------------------------------ overclaiming
+
+
+_AFFIRMATIVE = re.compile(r"\b(satisf\w*|compliant|certified|guarantee\w*)\b", re.IGNORECASE)
+
+
+def test_no_statement_ever_claims_to_satisfy_or_certify(tmp_path: Path) -> None:
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    for name in ("read_kb", "fetch_url"):
+        _gate(audit, name)
+    for stmt in _statements(tmp_path / "audit.log", key).values():
+        assert not _AFFIRMATIVE.search(stmt.render())
+        assert "not a certification" in stmt.render()
+        assert "does not measure what the control failed to block" in stmt.render()
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["title", "rationale"],
+)
+@pytest.mark.parametrize("word", ["satisfies", "Satisfied", "certifies", "compliant", "guarantees"])
+def test_the_map_refuses_overclaiming_text(where: str, word: str) -> None:
+    raw = json.loads(DEFAULT_MAP_PATH.read_text())
+    rule = raw["rules"][0]
+    if where == "title":
+        rule["title"] = f"Gate that {word} the framework"
+    else:
+        rule["framework_refs"][0]["rationale"] = f"This control {word} MEASURE 2.7 in full."
+    with pytest.raises(EvidenceMapError, match=r"does not\s+satisfy"):
+        parse_evidence_map(json.dumps(raw).encode())
+
+
+# ---------------------------------------------------------------- map loader
+
+
+def _mutated(edit) -> bytes:  # type: ignore[no-untyped-def]
+    raw = json.loads(DEFAULT_MAP_PATH.read_text())
+    edit(raw)
+    return json.dumps(raw).encode()
+
+
+@pytest.mark.parametrize(
+    ("name", "edit"),
+    [
+        ("unknown top key", lambda m: m.update(extra=1)),
+        ("bool version", lambda m: m.update(version=True)),
+        ("future version", lambda m: m.update(version=2)),
+        ("wrong schema", lambda m: m.update(schema="other")),
+        ("no rules", lambda m: m.update(rules=[])),
+        ("bad rule id", lambda m: m["rules"][0].update(id="tool-gate")),
+        ("duplicate rule id", lambda m: m["rules"].append(dict(m["rules"][0]))),
+        ("unknown rule key", lambda m: m["rules"][0].update(note="x")),
+        ("unknown framework", lambda m: m["rules"][0]["framework_refs"][0].update(framework="X")),
+        ("short rationale", lambda m: m["rules"][0]["framework_refs"][0].update(rationale="ok")),
+        ("no refs", lambda m: m["rules"][0].update(framework_refs=[])),
+        ("empty selector", lambda m: m["rules"][0]["match"].update(actor={})),
+        ("emptied list", lambda m: m["rules"][0]["match"].update(action={"prefix": []})),
+        ("any is not true", lambda m: m["rules"][0]["match"].update(actor={"any": 1})),
+        (
+            "any with exact",
+            lambda m: m["rules"][0]["match"].update(actor={"any": True, "exact": ["a"]}),
+        ),
+        ("unknown outcome", lambda m: m["rules"][0]["outcomes"].update(deny="stopped")),
+        ("no outcomes", lambda m: m["rules"][0].update(outcomes={})),
+        ("non-ascii title", lambda m: m["rules"][0].update(title="Gate ‮ on tools")),
+        ("bad enforcement point", lambda m: m["rules"][0].update(enforcement_point="a b")),
+        (
+            "repeated reference",
+            lambda m: m["rules"][0]["framework_refs"].append(
+                dict(m["rules"][0]["framework_refs"][0])
+            ),
+        ),
+    ],
+)
+def test_the_loader_refuses_a_malformed_map(name: str, edit) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(EvidenceMapError):
+        parse_evidence_map(_mutated(edit))
+
+
+def test_the_loader_refuses_duplicate_keys_and_oversize() -> None:
+    text = DEFAULT_MAP_PATH.read_text()
+    with pytest.raises(EvidenceMapError, match="duplicate key"):
+        parse_evidence_map(text.replace('"version": 1,', '"version": 1, "version": 1,').encode())
+    with pytest.raises(EvidenceMapError, match="exceeds"):
+        parse_evidence_map(b" " * (256 * 1024 + 1))
+
+
+def test_the_loader_refuses_a_symlink_and_a_missing_file(tmp_path: Path) -> None:
+    link = tmp_path / "map.json"
+    link.symlink_to(DEFAULT_MAP_PATH)
+    with pytest.raises(EvidenceMapError, match="symlink"):
+        load_evidence_map(link)
+    with pytest.raises(EvidenceMapError, match="could not be opened"):
+        load_evidence_map(tmp_path / "absent.json")
+
+
+def test_the_shipped_map_loads_and_names_its_digest() -> None:
+    evidence_map = load_evidence_map()
+    assert {r.id for r in evidence_map.rules} == {"PEP-TOOL-GATE", "PEP-EXEC-APPROVAL"}
+    assert re.fullmatch(r"[0-9a-f]{64}", evidence_map.digest)
+
+
+# --------------------------------------------------------------- the period
+
+
+@pytest.mark.parametrize(
+    ("since", "until", "match"),
+    [
+        (UNTIL, SINCE, "earlier"),
+        (SINCE, SINCE, "earlier"),
+        (SINCE, NOW + timedelta(days=1), "has not ended"),
+        (SINCE.replace(tzinfo=None), UNTIL, "timezone-aware"),
+    ],
+)
+def test_an_unusable_period_is_refused_before_reading(
+    tmp_path: Path, since: datetime, until: datetime, match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        build_statements(
+            AuditLogger(tmp_path / "audit.log"),
+            load_evidence_map(),
+            since=since,
+            until=until,
+            generated_at=NOW,
+        )
