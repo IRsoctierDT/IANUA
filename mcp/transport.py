@@ -14,7 +14,15 @@ and use tools:
 Protocol note: this is a minimal, dependency-free framing (one JSON object per
 line) so the gates run offline. For production, swap this module for the
 official ``mcp`` Python SDK's stdio server while keeping the same registry --
-the security model (allow-list + self-validating tools) is unchanged.
+the dispatch layers in ``mcp/server.py`` (allow-list, policy gate, the tool's
+validate step, the optional trust broker, the handler) are unchanged.
+
+Caller identity: a registry with a trust broker needs a token on every call.
+The token is **process-scoped**: whoever launches the server passes it to
+:func:`serve`, and it is never read from a message, so a line written to stdin
+cannot claim an identity. That matches stdio's trust model, where the process
+that holds the pipe is the caller. :func:`main` serves the default registry,
+which has no broker, and so passes none.
 
 Security (AGENTS.md §3, §5): unknown methods/tools fail closed with a JSON-RPC
 error; malformed input never crashes the loop or escapes the registry root.
@@ -81,12 +89,16 @@ def _reject_constant(token: str) -> NoReturn:
     raise ValueError(f"not a JSON value: {token}")
 
 
-def handle_request(registry: ToolRegistry, request: object) -> dict[str, Any] | None:
+def handle_request(
+    registry: ToolRegistry, request: object, *, token: str | None = None
+) -> dict[str, Any] | None:
     """Process one decoded JSON-RPC message; return a response (or None for notifications).
 
     ``request`` is whatever the line decoded to, so its shape is checked rather
     than assumed: a non-object, or an ``id`` that is not a string, number or
-    null, is ``INVALID_REQUEST`` with ``id: null``.
+    null, is ``INVALID_REQUEST`` with ``id: null``. ``token`` is the process's
+    caller identity (see the module docstring), forwarded to every dispatch;
+    nothing in ``request`` can supply or replace it.
     """
     if not isinstance(request, dict):
         return _error(None, INVALID_REQUEST, "invalid JSON-RPC request")
@@ -127,7 +139,7 @@ def handle_request(registry: ToolRegistry, request: object) -> dict[str, Any] | 
         if not isinstance(name, str):
             return _error(req_id, INVALID_PARAMS, "'name' must be a string")
         try:
-            output = registry.dispatch(name, arguments)
+            output = registry.dispatch(name, arguments, token=token)
         except ValidationError as exc:
             # Tool/allow-list violation -> structured tool error, not a crash.
             return _result(
@@ -142,8 +154,14 @@ def handle_request(registry: ToolRegistry, request: object) -> dict[str, Any] | 
     return _error(req_id, METHOD_NOT_FOUND, f"unknown method: {method}")
 
 
-def serve(registry: ToolRegistry, lines: Iterator[str], out: TextIO) -> None:
+def serve(
+    registry: ToolRegistry, lines: Iterator[str], out: TextIO, *, token: str | None = None
+) -> None:
     """Run the read-eval-respond loop over an iterator of input lines.
+
+    ``token`` is the caller identity for a brokered registry, fixed for the
+    life of the loop and passed to every ``tools/call`` (see the module
+    docstring). It is never written to ``out``.
 
     No input line ends the loop: each non-blank one gets the response
     ``handle_request`` returns, or none when that is ``None`` (a notification).
@@ -168,7 +186,7 @@ def serve(registry: ToolRegistry, lines: Iterator[str], out: TextIO) -> None:
             out.write(json.dumps(_error(None, PARSE_ERROR, "parse error")) + "\n")
             out.flush()
             continue
-        response = handle_request(registry, request)
+        response = handle_request(registry, request, token=token)
         if response is not None:
             out.write(json.dumps(response) + "\n")
             out.flush()
