@@ -5,3 +5,9 @@
 # API key written to a tmp_path .env.example inside the test. Replaced with a
 # zero-entropy placeholder in 99d6c99; this ignores the original commit's diff.
 433e05c174591636f8746602d2994f19288fc5b0:tests/unit/test_compliance_controls.py:generic-api-key:82
+
+# Test canary for the MCP broker audit tests: a made-up caller identity that
+# the tests assert never reaches an audit record or a response. Not a
+# credential. Replaced with a low-entropy
+# placeholder in the next commit on #350; this ignores the original commit's diff.
+0a06952978bdc46c0e8efb18a79a163c1ace74b9:tests/security/test_broker_gate.py:generic-api-key:285
