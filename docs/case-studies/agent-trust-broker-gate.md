@@ -25,9 +25,10 @@ registry's authority — agent identity was not part of the trust model.
 
 This change adds that dimension as a **second, additive layer**. A `TrustBroker` — any
 object satisfying a narrow structural protocol — can be attached to the registry. When
-present, every dispatch must carry a caller token; the broker verifies the identity and
-authorizes the tool's declared `(scope, resource)` request *before* the existing
-action-class gate runs. Both layers evaluate on every brokered call: the broker answers
+present, every dispatch must carry a caller token; after the existing action-class gate
+and the tool's `validate` step, the broker verifies the identity and authorizes the tool's
+declared `(scope, resource)` request, derived from the *validated* arguments. Both layers
+evaluate on every brokered call: the broker answers
 "may this caller do this?", the action-class engine answers "may this kind of action run
 autonomously?" — defense in depth, with neither control replacing the other.
 
@@ -39,7 +40,19 @@ PAT-0001 / EAODS-CTRL-000184.
 
 **Outcome:** a prompt-injected agent that asks for a tool outside its role's scopes is
 now blocked (or escalated to a human) by identity, not merely by tool classification —
-and the attempt is a logged, attributable security event.
+and the attempt is a logged security event on the registry's audit chain, attributable to
+a caller through the broker's own chain.
+
+> **Correction (2026-11-20).** Three statements here were not true of the code until that
+> date, and are now. *Validated arguments:* `dispatch` handed the binding the caller's raw
+> arguments, so a broker granting `public/` allowed `public/../private/secret.txt` and the
+> handler read `private/secret.txt` (measured). The tool's `validate` step now runs before
+> the broker, and a bound tool without one cannot be registered. *Logged:* the registry's
+> chain recorded only the policy decision; a refusal for a missing token or an unbound tool
+> never reached the broker and so was recorded nowhere. Every broker outcome is now one
+> record on the registry's chain, without the token. *Usable:* the stdio transport passed no
+> token, so a brokered registry refused every call over it. `serve(..., token=...)` now
+> takes a process-scoped token, which no message can supply. See `DESIGN.md` §11.
 
 ---
 
@@ -63,26 +76,30 @@ and the attempt is a logged, attributable security event.
 ```
 agent (holds ATB-issued token)
         │  dispatch(name, arguments, token=...)
+        │  (over stdio: serve(registry, lines, out, token=...) — process-scoped)
         ▼
 ┌──────────────────────────────────────────────────────┐
 │ ToolRegistry.dispatch                                │
 │                                                      │
 │  1. allow-list lookup ── unknown tool? ─▶ fail closed│
-│  2. broker gate (if broker configured)               │
+│  2. action-class gate (unchanged, audited)           │
+│       enforce(action_class, policy, audit)           │
+│  3. tool.validate(arguments) ─ canonical arguments   │
+│  4. broker gate (if broker configured, audited)      │
 │       token missing ──────────────────▶ fail closed  │
 │       tool unbound ───────────────────▶ fail closed  │
+│       broker raises ──────────────────▶ fail closed  │
 │       broker.authorize(token,          ▶ deny/escal. │
 │         scope, resource)   ─ not allow ▶ fail closed │
-│  3. action-class gate (unchanged)                    │
-│       enforce(action_class, policy, audit)           │
-│  4. tool handler runs                                │
+│  5. tool handler runs on the validated arguments     │
 └──────────────────────────────────────────────────────┘
 ```
 
 - **`mcp/broker.py`** — `TrustBroker` protocol (`authorize(token, action, resource,
   context) -> decision`), per-tool `BrokerBinding` (broker-side scope + a callable that
-  derives the concrete resource from validated arguments), and `authorize_or_raise`
-  (the fail-closed gate; raises `BrokerBlockedError`, a `ValidationError`).
+  derives the concrete resource from the output of the tool's `validate` step), and
+  `authorize_or_raise` (the fail-closed gate; raises `BrokerBlockedError`, a
+  `ValidationError`, and records each outcome to the registry's audit chain).
 - **`mcp/server.py`** — `Tool` gains optional `broker_binding`; `ToolRegistry` gains
   optional `broker`; `dispatch` gains keyword-only `token`. Three fields, one call —
   the enforcement order above is the entire change.
@@ -117,7 +134,8 @@ agent (holds ATB-issued token)
 | Broker outage bricks the tool surface | Broker is optional per registry; when configured, failing closed is the *intended* posture — availability of privileged tools is subordinate to authorization integrity |
 | Scope/binding drift vs. actual tool behavior | Bindings live in the broker repo as reviewed code; the broker's closed-world catalog rejects unregistered scopes at import time |
 | Injection that stays *within* granted scopes | Not addressed by authorization (by design); residual risk is owned by human review of consequential outputs — documented in THR-0002 |
-| Two audit trails (registry's + broker's) diverge | Both are hash-chained and append-only; broker decisions carry the caller identity, registry decisions carry the action class — correlation, not duplication |
+| Two audit trails (registry's + broker's) diverge | Both are hash-chained and append-only; broker decisions carry the caller identity, registry decisions carry the action class and the broker's scope, resource and verdict but never the token — correlation, not duplication |
+| Broker authorizes one spelling of a resource, the handler opens another | `validate` runs before the broker and its output is all the binding and handler see; a bound tool without one cannot be registered (`tests/security/test_broker_gate.py`) |
 
 ---
 

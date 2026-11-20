@@ -114,6 +114,21 @@ All notable changes to this project. Versions correspond to git tags.
   every SBOM component is unchanged.
 
 ### Fixed
+- **The MCP trust broker authorized the caller's raw arguments.** A broker granting `public/` allowed
+  `public/../private/secret.txt`, and the handler then read `private/secret.txt` (measured; the root
+  still bounded it, and nothing shipped had a binding). Each tool's `validate` step now runs before
+  the broker, the binding and the handler see only its output, and `ToolRegistry.register` refuses a
+  bound tool that has none. The policy gate now runs first, so every attempt is recorded.
+- **Broker decisions were missing from the registry's audit chain.** A refusal for a missing token or
+  an unbound tool was recorded nowhere. Every broker outcome is now one record, with the scope, the
+  canonical resource and the verdict, escaped and bounded; the token is never written.
+- **A brokered registry refused every call over stdio**, because the transport passed no token.
+  `serve()` and `handle_request()` take a process-scoped `token`, which no message can supply.
+- **`read_text_file` checked its 1 MB limit with `stat()` and then read the whole file**, and a
+  non-UTF-8 file came back as `internal error`. It now reads through one descriptor (`O_NOFOLLOW |
+  O_NONBLOCK`, regular files only, at most the limit plus one byte), returns a tool error for
+  non-UTF-8, and refuses a path that changed after validation. New public helper:
+  `mcp.server.read_text_file_tool(root)`.
 - **#346 failed `uv lock --check` after `main` was merged into it by hand.** The merge kept
   the branch's `ruff ==0.17.4` line in `uv.lock` against `pyproject.toml`'s `==0.17.5`.
   Re-locked on the branch. The rule is now written down: comment `@dependabot recreate`,

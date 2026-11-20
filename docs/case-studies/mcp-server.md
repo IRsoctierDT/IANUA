@@ -23,9 +23,10 @@ through a **default-deny policy engine** before the handler executes — only `a
 decisions run; `require_approval` and `deny` fail closed. When an audit logger is attached,
 every decision (including blocked attempts) lands in a tamper-evident trail.
 
-The shipped example tool, `read_text_file`, shows the posture end to end: it resolves the
-requested path *inside* a trusted root (blocking traversal), refuses anything that isn't a
-regular file, and caps reads at 1 MB. An agent cannot reach a path the server didn't
+The shipped example tool, `read_text_file`, shows the posture end to end: its `validate`
+step resolves the requested path *inside* a trusted root (blocking traversal) and hands
+every later layer the canonical path, and its handler reads that path through one
+descriptor — regular files only, strict UTF-8, capped at 1 MB of bytes actually read. An agent cannot reach a path the server didn't
 explicitly sanction, and cannot call a tool that isn't registered.
 
 **Outcome:** the capability surface is load-bearing security, not documentation — a
@@ -52,25 +53,31 @@ which contains the blast radius of any single bad instruction.
 ## 3. Architecture / Process
 
 ```
-agent tool call ─▶ ToolRegistry.dispatch(name, arguments)
+agent tool call ─▶ ToolRegistry.dispatch(name, arguments, token=None)
                      │  1. name in allow-list?        else → fail closed
                      │  2. arguments is an object?    else → fail closed
                      ▼
                 enforce(action_class) ──▶ PolicyEngine.evaluate()
-                     │                        allow → run
+                     │                        allow → continue
                      │                        require_approval / deny → block (fail closed)
                      ▼                        (AuditLogger records every decision)
-                tool.handler(arguments)
-                     │  self-validates args
-                     ▼  resolve_within(root, path)  ← path-traversal safe, per call
-                confined filesystem read
+                tool.validate(arguments)  ── resolve_within(root, path) → canonical path
+                     │                       (its output replaces the caller's arguments)
+                     ▼
+                trust broker (optional) ── authorize(token, scope, canonical resource)
+                     │                       (audited on both outcomes)
+                     ▼
+                tool.handler(validated)  ── re-resolves, then one-descriptor bounded read
 ```
 
 **Design invariants** (from [DESIGN.md](../../DESIGN.md) §3–§6 and [AGENTS.md](../../AGENTS.md) §5–§6):
 
 - Unknown tool or non-object arguments → raise, never guess.
 - Every filesystem reach goes through `resolve_within(root, …)`, re-checked on each call.
-- The policy gate is in the single shared `enforce()` path, so no tool can bypass it.
+- The policy gate is in the single shared `enforce()` path, so no tool can bypass it. It
+  reads no argument and runs first, so every attempt on a registered tool is recorded.
+- Whatever authorizes on argument values sees the tool's validated arguments, never the
+  raw request: a tool with a broker binding and no `validate` step cannot be registered.
 
 ---
 
@@ -88,18 +95,25 @@ callable capabilities is exactly what was registered.
 `dispatch()` is the choke point. It looks the tool up (missing → `ValidationError`), checks
 that `arguments` is an object, then calls the shared `enforce()` helper with the tool's
 `action_class`. `enforce()` evaluates the policy, records the decision to the optional audit
-log, and raises `ToolBlockedError` (a `ValidationError`) if the decision isn't `allow`. Only
-then does the handler run.
+log, and raises `ToolBlockedError` (a `ValidationError`) if the decision isn't `allow`. Then
+the tool's `validate` step replaces the arguments with their canonical form, an optional
+trust broker authorizes that form (see the
+[Agent Trust Broker Gate case study](./agent-trust-broker-gate.md)), and only then does the
+handler run.
 
 ### 4.3 A least-privilege example tool
 
 `read_text_file` demonstrates the contract every tool must honor:
 
-- requires a non-empty `path` string (else validation error);
-- calls `resolve_within(registry.root, rel)` so a `../../etc/passwd` style path can't escape
-  the trusted root;
-- confirms the target is a regular file;
-- enforces a 1 MB read cap before returning `{path, content}`.
+- requires a non-empty `path` string (else validation error), and forwards nothing else;
+- calls `resolve_within(root, rel)` in its `validate` step, so a `../../etc/passwd` style
+  path can't escape the trusted root, and returns the path relative to the root;
+- re-resolves in the handler and refuses a path that no longer resolves to what was
+  validated (a directory swapped for a symlink in between);
+- opens with `O_NOFOLLOW | O_NONBLOCK`, so a FIFO cannot stall the loop, and confirms the
+  *descriptor* is a regular file;
+- reads at most 1 MB + 1 byte from it, so the cap holds for a file that grows mid-call, and
+  decodes strict UTF-8 — a binary file is a tool error, not an internal one.
 
 ### 4.4 Wiring policy and audit
 
@@ -148,6 +162,8 @@ has explicitly allow-listed that action in the policy engine.
 | Path traversal out of the server root | Arbitrary file read | `resolve_within(root, …)` re-checked on every call |
 | A write/network tool runs autonomously | Data loss / exfiltration | `action_class` gate: non-read-only fails closed without an operator allow-list entry |
 | Malformed arguments reach a handler | Crash / undefined behavior | `dispatch` validates argument shape; each tool re-validates its own inputs |
+| Authorization checks one spelling of a path, the handler opens another | Per-resource grant bypassed (`public/../private/x` passed a `public/` prefix grant, measured 2026-11-20) | `validate` canonicalizes before the broker reads the arguments; a bound tool without one cannot be registered |
+| File grows between a size check and the read | 1 MB cap exceeded | The cap is on the bytes read from one descriptor, not on a prior `stat()` |
 | Silent, unauditable tool use | No forensic trail | Optional `AuditLogger` records every decision, including blocked attempts |
 
 ---
