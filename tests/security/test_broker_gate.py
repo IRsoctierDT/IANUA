@@ -281,8 +281,10 @@ def test_attempt_with_invalid_arguments_is_still_audited(tmp_path: Path) -> None
 # --- every broker outcome is audited, and the credential never is -----------------------
 
 #: A canary, not a credential: a made-up caller token whose appearance in any
-#: audit record, error message or transport response is the failure.
-_CANARY_TOKEN = "ATB-ID-000001.sig-NEVER-IN-THE-LOG"
+#: audit record, error message or transport response is the failure. Low
+#: entropy on purpose, so neither secret scanner reads it as a key (the
+#: precedent in .gitleaksignore for test_compliance_controls.py).
+_CANARY_TOKEN = "canary-canary-canary-canary"
 
 
 def _events(audit: AuditLogger) -> list[dict[str, Any]]:
