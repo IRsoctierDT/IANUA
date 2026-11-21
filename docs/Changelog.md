@@ -131,6 +131,19 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **The prompt-injection screen no longer misses an invisible character used as a word
+  separator (`agents/policies/injection_screen.py`, engine 2).** Stripping a zero-width
+  space, word joiner, soft hyphen, variation selector or combining mark *between* two words
+  joined them into one, so `ignore` + U+200B + `previous instructions` got through.
+  Measured on `main` at `ae305a7`, seven such inputs passed, including invisibles placed
+  inside and between words at once; all seven are now withheld. A segment whose raw text
+  carries a hidden character is also compared with every separator removed; text without
+  one is judged exactly as before (0 new false positives on the knowledge base and tracked
+  docs). Every reason now records `engine=2`, because a matching change alters what is
+  caught without changing the ruleset digest; records written before the field existed
+  parse as engine 1. The module docstring and `docs/PROMPT_INJECTION_SCREEN.md` had
+  claimed zero-width splitting was defeated, and are corrected. Found by a security review
+  of #352.
 - **The MCP trust broker authorized the caller's raw arguments.** A broker granting `public/` allowed
   `public/../private/secret.txt`, and the handler then read `private/secret.txt` (measured; the root
   still bounded it, and nothing shipped had a binding). Each tool's `validate` step now runs before
