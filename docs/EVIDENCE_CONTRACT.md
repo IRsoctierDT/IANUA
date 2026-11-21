@@ -38,12 +38,11 @@ the point of the table:
 | **1** | Scan report JSON | `mcpscan` | IANUA dashboard | **Shipped** | **Shipped** (`dashboard/scan_reports.py`) |
 | **2** | `broker.json` posture manifest | ATB | `mcpscan` | **Not built** | **Shipped** (`src/mcpscan/checks/broker.py`) |
 | **3** | Canonical tool-manifest digest | `mcpscan` | ATB, `mcpscan` | **Shipped** (`discovery/live_tools.py`) | ATB has no equivalent |
-| **4** | Audit chain (record format v1) | ATB | IANUA dashboard | **Shipped** (`atb/persistence.py`, ATB-05 lifecycle) | **Shipped, non-conforming until D-3/D-4 are fixed** (`dashboard/escalations.py`) |
+| **4** | Audit chain (record format v1) | ATB | IANUA dashboard | **Shipped** (`atb/persistence.py`, ATB-05 lifecycle) | **Shipped, conforming** (`dashboard/escalations.py`, `IRsoctierDT/IANUA#353`) |
 
-Surface 1 is the only bridge that works end to end today. Surface 2 has a reader and no
-writer, and the reader cannot be satisfied (§10, D-1). Surface 3 is computed on one side only.
-Surface 4 has both ends, and until its fix lands the reader refuses most of what the writer
-produces (§10, D-3 and D-4).
+Surfaces 1 and 4 work end to end today. Surface 2 has a reader and no writer, and the reader
+cannot be satisfied (§10, D-1). Surface 3 is computed on one side only. Surface 4's reader
+refused most of what the writer produced until `IRsoctierDT/IANUA#353` (§10, D-3 and D-4).
 
 ## 2. Objectives and Non-Goals
 
@@ -711,7 +710,7 @@ Two things found while fixing it are worth carrying forward:
   written as a library property that answers differently than the author assumed — so it is
   pinned by test rather than left to the next reader.
 
-### D-3 — IANUA's escalation view refuses every chain ATB writes with a clock (P1)
+### D-3 — IANUA's escalation view refuses every chain ATB writes with a clock (P1) — **FIXED**
 
 ATB-05 put `at` inside the record digest when present (§8A.2), and IANUA's reader hashed the
 three-key form only. **Measured against the §9.6 vectors on the pre-fix reader:**
@@ -719,10 +718,10 @@ three-key form only. **Measured against the §9.6 vectors on the pre-fix reader:
 - the reader **accepted** an `at` added to a record written without one (vectors
   `tamper_add_at`, `at_null` and `at_not_string`), because it never read the field.
 
-So the one bug was an outage and an integrity gap at once. **Fix:** IANUA's §8A.4 reader,
-`dashboard/escalations.py` (`IRsoctierDT/IANUA#353`).
+So the one bug was an outage and an integrity gap at once. **Fixed** by IANUA's §8A.4
+reader, `dashboard/escalations.py`, merged in `IRsoctierDT/IANUA#353`.
 
-### D-4 — IANUA's escalation view refuses every chain after a rotation (P1)
+### D-4 — IANUA's escalation view refuses every chain after a rotation (P1) — **FIXED**
 
 The active segment opens at a `chain_checkpoint` anchored to the sealed tip, and IANUA's
 reader required genesis, so it refused every rotated chain with `chain break`. Six of the
@@ -734,7 +733,7 @@ alternatives:
 - **Refusing rotated chains** was refused, because the view would go dark at the first
   routine rotation.
 
-**Fix:** `IRsoctierDT/IANUA#353`.
+**Fixed** in `IRsoctierDT/IANUA#353`, merged.
 
 ### D-5 — ATB's deep verify misses an edited head checkpoint after two rotations (P1)
 
@@ -869,8 +868,8 @@ names the repository that owns it.
 - [ ] Adopt §8.1 `tool_digest` verbatim; do not re-derive it.
 - [ ] Confirm the §7.3 fields are all derivable from existing state without new collection.
 - [ ] Carry §9's vectors in CI for surfaces 2 and 3.
-- [ ] **Surface 4:** generate the §9.6 vector file from the shipped writer and gate it in CI
-      (open: `IRsoctierDT/agent-trust-broker#36`).
+- [x] **Surface 4:** generate the §9.6 vector file from the shipped writer and gate it in CI
+      (merged: `IRsoctierDT/agent-trust-broker#36`).
 - [ ] Fix D-5 (`IRsoctierDT/agent-trust-broker#35`).
 - [ ] Decide whether `verify_family(deep=False)` adopts the §8A.4 reader rules. Seven
       measured divergences are held as strict `xfail`s until then.
@@ -887,8 +886,8 @@ names the repository that owns it.
 - [ ] Record the surface-2 consumption decision. IANUA reading `broker.json` to show runtime
       protection beside static posture is a **new untrusted input format from a third-party
       producer** and needs explicit human scoping under `AGENTS.md` §6.3 before implementation.
-- [ ] **Surface 4:** conform `dashboard/escalations.py` to §8A.4 and carry the §9.6 vectors
-      pinned by V7 (open: `IRsoctierDT/IANUA#353`). This fixes D-3 and D-4.
+- [x] **Surface 4:** conform `dashboard/escalations.py` to §8A.4 and carry the §9.6 vectors
+      pinned by V7 (merged: `IRsoctierDT/IANUA#353`). This fixed D-3 and D-4.
 
 **IANUA-Broker** also holds no copy of this document at `8ddd96f`: IANUA's is the only one
 in existence, so §11's same-wave rule has nothing to drift against yet. Ratification has to
@@ -920,7 +919,7 @@ already, §9.6); Surface 4 v2 (§8A.7).
 
 | Date | Version | Change |
 |---|---|---|
-| 2026-11-21 | `0.2-draft` | **Surface 4 added**, the ATB audit chain, recorded as shipped at `agent-trust-broker@7f9316b` and labelled so: format and digest (§8A.1–8A.3), the reader rules with one reason code each (§8A.4), the boundary of an active-segment reader (§8A.5), v1's known weaknesses (§8A.6) and a v2 direction (§8A.7). It is numbered 8A so §9–§15 keep their numbers. **A shared vector file** replaces transcription for this surface (§9.6, V7), generated by ATB's real writer and gated in ATB's CI. **Three defects** recorded, all measured: D-3 and D-4 made IANUA's view refuse six of eight real chains, with fixes open in IANUA, and D-5 is in ATB's deep verify (`agent-trust-broker#35`). **§12.3 is scoped** to the summary surfaces, because the chain is evidence by construction. A reader rule departs from §11 for the record envelope only, and the reason is stated (§8A.4). §1's two cross-references to §11 that meant §10 are corrected. **No copy of this document exists in ATB or IANUA-Broker**; §13 now says so. |
+| 2026-11-21 | `0.2-draft` | **Surface 4 added**, the ATB audit chain, recorded as shipped at `agent-trust-broker@7f9316b` and labelled so: format and digest (§8A.1–8A.3), the reader rules with one reason code each (§8A.4), the boundary of an active-segment reader (§8A.5), v1's known weaknesses (§8A.6) and a v2 direction (§8A.7). It is numbered 8A so §9–§15 keep their numbers. **A shared vector file** replaces transcription for this surface (§9.6, V7), generated by ATB's real writer and gated in ATB's CI. **Three defects** recorded, all measured: D-3 and D-4 made IANUA's view refuse six of eight real chains and are fixed by `IRsoctierDT/IANUA#353`, and D-5 is in ATB's deep verify (`agent-trust-broker#35`). **§12.3 is scoped** to the summary surfaces, because the chain is evidence by construction. A reader rule departs from §11 for the record envelope only, and the reason is stated (§8A.4). §1's two cross-references to §11 that meant §10 are corrected. **No copy of this document exists in ATB or IANUA-Broker**; §13 now says so. |
 | 2026-11-05 | `0.1-draft` rev 6 | **Every closed set is widened, on the owner's decision**, so D-2's class is closed rather than narrowed: `severity`, `overall_grade`, `dimension_grades[]` values, `servers[].grade` and `servers[].state` join `dimension`, each carrying an unknown value under the sentinel and naming its path in the report's new `unrecognized_fields`. The view warns, with a second warning specific to `severity`. Rev 5's argument for leaving them closed is **corrected**: it claimed an unknown severity reads as less urgent than `critical`, and the consumer's view has no severity ranking at all — the filter is alphabetical and the count table insertion-ordered. The real hazard is **filter exclusion**, which is why the mitigation is a signal and a warning rather than an ordering. A malformed value stays fatal in every widened field. |
 | 2026-11-05 | `0.1-draft` rev 5 | Review of rev 4 found two defects, both confirmed. The D-2 fix was **half of one**: accepting an extra `dimension_grades` key still rejected any finding tagged with that dimension, which is the only reason a producer adds one — such a finding is now kept under a consumer-owned sentinel, never dropped and never carrying producer text. And §6.1's field row still said the key set was **exactly** the four, contradicting §6.2 one section later; it and two new rows now match. Also recorded, measured: the same forward-compatibility trap exists in `severity`, `overall_grade`, `servers[].grade` and `servers[].state`, and is deliberately left closed because each orders risk — widening them is the owner's call, and until it is taken D-2's class survives in that narrower form. |
 | 2026-11-05 | `0.1-draft` rev 4 | D-2 is **fixed**: R2 shipped in `dashboard/scan_reports.py`, so an unknown minor and an extra dimension are accepted while an unknown major and a missing dimension still fail closed with named causes. §6.1's row and §6.2 are rewritten around the measured before/after, §10 records the two findings the fix turned up (the version gates a real field; `str.isdigit` would have been a bypass), and §13 checks off both IANUA items while handing `mcpscan` the producer half of R3. **R2's original wording contradicted §11** — it would have kept refusing minor bumps with a better message — and §11 governs, which §6.2 now states rather than leaving the two to disagree. |
