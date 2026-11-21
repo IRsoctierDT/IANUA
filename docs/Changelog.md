@@ -18,6 +18,18 @@ All notable changes to this project. Versions correspond to git tags.
   `generate_report` gain `screen_audit`. A whole-tree test fails any model call site that
   does not cross the screen. Misses (homoglyphs, paraphrase, other languages, encodings) are
   pinned as misses. See `docs/PROMPT_INJECTION_SCREEN.md`.
+- **Telemetry → evidence statements (`compliance/telemetry.py`, `scripts/build_evidence_statements.py`).**
+  Evaluates the committed, versioned `compliance/evidence_map.json` over a verified audit chain and
+  prints one statement per enforcement point: the enforced population, blocked / held / allowed
+  counts, the chain head and signature status, the mapping digest, and the framework references
+  the evidence supports (indicative). Ships rules for the tool gate and the signed containment
+  approval gate. Fails closed: a missing, tampered or unsigned chain, a period reaching before
+  retention, or an unclassifiable record yields `UNSUPPORTED` with no numbers; an empty period is
+  `NO_EVIDENCE`, never "0 blocked". Report-only decisions and the sandbox's exit-code `deny` are
+  never counted as blocks. Statements carry no record content. See `docs/TELEMETRY_EVIDENCE.md`.
+- **`AuditLogger.scan_verified`**: verify a chain and visit every record of the same snapshot under
+  one lock; a failed chain is never visited. Read-only.
+- **NIST AI RMF 1.0 joins the framework catalogue** (`compliance/frameworks.py`).
 - **Evidence contract Surface 4: the ATB audit chain, record format v1 as shipped**
   (`docs/EVIDENCE_CONTRACT.md` §8A, `evidence-contract/0.2-draft`). It pins the envelope, the digest
   (`at` hashed only when present), the checkpoint, ten reader rules with a reason code each, what an
@@ -136,6 +148,19 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **The prompt-injection screen no longer misses an invisible character used as a word
+  separator (`agents/policies/injection_screen.py`, engine 2).** Stripping a zero-width
+  space, word joiner, soft hyphen, variation selector or combining mark *between* two words
+  joined them into one, so `ignore` + U+200B + `previous instructions` got through.
+  Measured on `main` at `ae305a7`, seven such inputs passed, including invisibles placed
+  inside and between words at once; all seven are now withheld. A segment whose raw text
+  carries a hidden character is also compared with every separator removed; text without
+  one is judged exactly as before (0 new false positives on the knowledge base and tracked
+  docs). Every reason now records `engine=2`, because a matching change alters what is
+  caught without changing the ruleset digest; records written before the field existed
+  parse as engine 1. The module docstring and `docs/PROMPT_INJECTION_SCREEN.md` had
+  claimed zero-width splitting was defeated, and are corrected. Found by a security review
+  of #352.
 - **Two CI checks failed on every pull request once the repository went private.** "Status page in sync" and
   "Penthera: dependency capability diff" each ran an anonymous `git fetch` after a checkout that keeps no
   credential, which a private repository refuses. `ci.yml` drops its fetch, which was redundant under
