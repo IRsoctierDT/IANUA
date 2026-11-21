@@ -1,0 +1,215 @@
+# TELEMETRY_EVIDENCE.md — Translating Enforcement Telemetry into Audit Evidence
+
+> | | |
+> |---|---|
+> | **Document** | Design note and auditor guide for `compliance/telemetry.py` |
+> | **Status** | Phase 1 shipped: engine, committed map, CLI. Phases 2–3 below are proposals. |
+> | **Owner** | Repository maintainer (human) |
+> | **Companion docs** | [`DESIGN.md`](../DESIGN.md) §4 and §11 · [`POLICY_AND_AUDIT.md`](./POLICY_AND_AUDIT.md) · [`IP_AND_LICENSING.md`](./IP_AND_LICENSING.md) |
+> | **Purpose** | Turn hash-chained enforcement decisions into one sentence an assessor can test |
+> | **Risk level** | Low — read-only, offline, writes nothing; the risk is *overclaiming*, which the design refuses |
+> | **Skill level required** | Operator: run one CLI. Map author: framework literacy and the shipped writers' record shapes |
+> | **Deployment complexity** | Low — stdlib only; needs the audit verifier key an auditor would already hold |
+
+**Not legal or audit advice.** Framework mappings here are this project's own indicative
+interpretation, not endorsed by NIST, the AICPA or ISO. An assessor decides what evidence
+is sufficient.
+
+---
+
+## 1. Executive Summary
+
+An auditor does not want to parse ten thousand audit lines. They want one sentence that
+names the control, the period, the population, the outcome, the integrity of the source,
+and the framework expectation it speaks to. `scripts/build_evidence_statements.py` writes
+that sentence from the audit chain the platform's enforcement points already maintain, using
+a committed, versioned mapping (`compliance/evidence_map.json`).
+
+The design target was the sentence proposed for this feature:
+
+> "IANUA Policy Enforcement Point #4 satisfied NIST AI RMF Measure-3.2 by blocking 450
+> prompt injection attempts."
+
+That sentence would not survive an assessor, and the reasons are the specification:
+
+| Problem in the sentence | Why it fails | What a statement says instead |
+|---|---|---|
+| **"Measure-3.2"** | MEASURE 3.2 is "risk tracking approaches are considered for settings where AI risks are difficult to assess using currently available measurement techniques or where metrics are not yet available." A block count *is* a metric, so it is the wrong subcategory. | **MEASURE 2.7** (security and resilience evaluated and documented) and **MEASURE 2.4** (behaviour monitored in production). |
+| **"satisfied"** | AI RMF is a voluntary framework of outcome statements; nothing in it is pass/fail. SOC 2 criteria are judged by the auditor. | "Supports (indicative)". The map loader **refuses** "satisf\*", "certif\*", "compliant" and "guarantee\*". |
+| **"blocking 450"** with no denominator | A count with no population cannot be tested. 450 of 500 and 450 of 5,000,000 are different controls. | The enforced population, then blocked / held / allowed, and report-only decisions counted separately. |
+| **No period, no source** | An assessor tests a period, and needs to know the population is complete and unaltered. | A closed `[since, until)` period, refused if retention pruned part of it; the chain head hash and signature status. |
+| **"prompt injection attempts"** | IANUA has no prompt-injection detector today, so nothing records that classification. A block count also says nothing about what the control *missed*. | Only the classification the enforcement point actually records. Every statement states that it is not a detection-rate claim. |
+
+What the same evidence reads like once it is honest (the real output format):
+
+```text
+[SUPPORTED] PEP-TOOL-GATE - Policy gate on agent and MCP tool invocations
+Between 2026-10-01T00:00:00+00:00 and 2026-11-01T00:00:00+00:00 the enforcement point
+agents/tools/guarded.py::enforce recorded 1,204 enforced decisions: 450 blocked, 12 held
+for human approval, 742 allowed.
+30 further decisions were recorded in report-only mode and not enforced; excluded from
+every count above.
+Source: audit.log, 5,120 entries verified intact through seq 5119 (head 3fa2...), head
+signature valid.
+Mapping ianua.evidence_map v1 (sha256 2ce4...).
+Supports (indicative):
+  - NIST AI RMF 1.0 MEASURE 2.7: Default-deny refusal of tool calls outside the operator
+    allow-list is a security control on the AI system; ...
+Limits:
+  - ... it does not measure what the control failed to block ...
+```
+
+(The numbers are illustrative; the wording is produced by code.)
+
+## 2. Objectives
+
+1. **Never overclaim.** Every count is the count of something that was *enforced*, and every
+   mapping *supports* rather than *satisfies*.
+2. **Testable by a third party.** A statement names the period, the population, the chain
+   head and the mapping digest, so an assessor can reproduce it with the public verifier key.
+3. **Fail closed.** If the evidence cannot be trusted, the statement says why and carries
+   **no numbers**, so it cannot be copied into a report by mistake.
+4. **Leak nothing.** Records name hosts, addresses and principals (sensitive under `AGENTS.md`
+   §5). A statement carries counts and the chain head only.
+
+## 3. Architecture
+
+```
+ enforcement points (unchanged)            compliance/telemetry.py                    output
+ ─────────────────────────────            ───────────────────────                    ──────
+ guarded.enforce ─┐                      load_evidence_map()  ◄── evidence_map.json
+ authorize()     ─┼─► audit chain ──►    AuditLogger.scan_verified(visitor)       ─► statements
+ sandbox, ...    ─┘   (hash-linked,       │ verify + visit under ONE lock and         (text / JSON)
+                       signed head)       │ ONE snapshot; a failed chain is never
+                                          ▼ visited
+                                         classify → count → refuse or state
+```
+
+**`AuditLogger.scan_verified`** (new, read-only, in `agents/policies/audit.py`) is the one
+primitive this needs. It is `find_record` without the early exit: it verifies the chain and
+visits every record of **the same captured bytes** under one shared lock, and on a failed
+verification it **never calls the visitor**. A count taken over bytes other than the ones
+just verified is not evidence, and a reader that never receives a record from a failed chain
+cannot count one by forgetting to check the verdict.
+
+### 3.1 How a record is attributed to an enforcement point
+
+Each rule in the map carries three **exact** selectors, over `actor`, `action` and
+`action_class`. Each selector is `{"any": true}` or a list of exact values and/or prefixes,
+optionally with prefixes to exclude. There are no substrings and no patterns. An emptied list
+fails to load rather than matching everything.
+
+| Rule | Writer (verified against the shipped code) | Selector | Classification |
+|---|---|---|---|
+| `PEP-TOOL-GATE` | `agents/tools/guarded.py::enforce`: `action="tool:<name>"`, actor suffixed `[report-only]` in report mode | action prefix `tool:` | `allow`→allowed · `deny`→blocked · `require_approval`→held |
+| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `tool:` and `sandbox:` actions other writers use | `allow`→allowed · `deny`→blocked |
+
+**Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
+for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not
+policy refusals, and counting them would report a crashing linter as a blocked attack. A
+security test drives the sandbox's own audit call and asserts that no statement counts it.
+
+### 3.2 The refusals
+
+| Condition | Status | Why |
+|---|---|---|
+| No chain at the path | UNSUPPORTED | "Nothing was logged here" is not "nothing happened". |
+| Chain fails verification | UNSUPPORTED | Tampered, truncated, reordered or forged. The visitor never runs. |
+| Chain unsigned | UNSUPPORTED unless `--allow-unsigned` | Hash-linking alone is recomputable by anyone who can write the file. When allowed, every statement says so. |
+| Period starts before the oldest retained record | UNSUPPORTED | Retention pruned records that may fall inside it, so the population is incomplete. |
+| Period has not ended | refused (exit 2) | An open period's population is not complete. |
+| A matched record has an unknown decision or a naive or unparseable timestamp | UNSUPPORTED | It cannot be classified or placed, and dropping it would change the population. |
+| A record matches two rules | UNSUPPORTED (both) | The map is wrong. Attributing the record to either rule would be a guess. |
+| Verified chain, no enforced decision in the period | NO_EVIDENCE | Never rendered as "0 blocked". Report-only decisions are named. |
+
+## 4. Implementation and operation
+
+```bash
+AUDIT_ED25519_PUBLIC_KEY=<public key hex> python scripts/build_evidence_statements.py \
+  --log data/mcp/audit.log \
+  --since 2026-10-01T00:00:00+00:00 --until 2026-11-01T00:00:00+00:00
+```
+
+Add `--format json` for an export bundle (each object includes the rendered `statement`).
+Add `--rule PEP-TOOL-GATE` to report one control. `--rule` narrows the output, not the
+evaluation: every rule in the map still takes part in the scan, so a record matching the
+selected rule and an unselected one is still an overlap and the statement is still
+UNSUPPORTED. Exit codes:
+
+| Exit | Meaning | Response |
+|---|---|---|
+| 0 | every statement SUPPORTED | attach to the evidence request |
+| 1 | at least one UNSUPPORTED | investigate the chain; do not submit |
+| 2 | refused before reading (bad period, invalid map, bad key material) | fix the invocation |
+| 5 | no UNSUPPORTED, at least one NO_EVIDENCE | explain the gap: the control did not operate in the period |
+
+**Prefer an Ed25519-signed chain.** With `AUDIT_ED25519_PUBLIC_KEY` an assessor verifies
+with a key that cannot forge. An HMAC verifier holds the same key that signs.
+
+**Changing the map** is a reviewed diff. Bump nothing for wording changes, because the
+statement names the map's sha256 so any change is visible. Bump `version` only for a schema
+change. To add a rule, first read the writer and record its exact `actor`, `action`,
+`action_class` and `decision` values. Then add a security test that drives the **real**
+writer, as `tests/security/test_telemetry_evidence.py` does for both shipped rules.
+
+## 5. Risks and residuals
+
+- **Writer identity is not authenticated.** The chain authenticates each record's bytes,
+  not the process that wrote it. Any code with write access to a chain can append a record
+  that matches a rule. Exact selectors and the overlap refusal narrow this. Only file
+  permissions bound it, and every statement says so.
+- **Clock monotonicity is assumed** by the retention-coverage check (pruned records are older
+  than retained ones). Writers take their timestamp from the injected clock; a clock stepped
+  backwards across a rotation could let a pruned record postdate the oldest retained one.
+- **A block count is not effectiveness.** Nothing here measures false negatives. That needs
+  a labelled test set run against the control (Phase 3), and is stated on every statement.
+- **The mapping is an interpretation.** It is indicative and must be reviewed by whoever signs
+  an assessment.
+
+## 6. Cost considerations
+
+Phase 1 has no runtime dependency, no network, and no new service. The cost is the map's
+maintenance: a rule is only as correct as its selector's agreement with the writer, which is
+why each rule needs a security test against the real writer.
+
+## 7. Future enhancements
+
+**Phase 2 — a prompt-injection enforcement point**, which is what the original sentence
+assumed exists. Before any statement may mention prompt injection, the enforcement point must
+record, per decision:
+
+1. the **detector identity and version**, so a statement names what classified the input;
+2. the **classification label** (`prompt_injection.direct` / `.indirect`, following the
+   direct/indirect distinction in NIST AI 100-2e2025 — cite the edition, not its taxonomy
+   IDs, which a June 2025 errata changed), as a closed set the map can classify;
+3. the **mode**, enforce or report-only, exactly as `guarded.enforce` marks it;
+4. a **population** record for every input evaluated, not only the blocked ones.
+
+The natural place is the RAG retrieval path (`rag/`), where *indirect* injection arrives in
+retrieved documents, and the MCP tool-result path. Neither exists yet, and building it is a
+separate, reviewed change.
+
+**Phase 3 — effectiveness evidence.** Run a labelled corpus against the detector on a schedule,
+record recall and false-positive rate as their own chained records, and let a statement cite
+both. This is the only way to answer "what did it miss?"
+
+**Also proposed:** a dashboard tab over the JSON export; a `compliance/` control asserting that
+every rule's selector still matches its writer's record shape; and mappings to the NIST AI
+600-1 Generative AI Profile's information-security actions.
+
+## 8. A note on intellectual property
+
+The proposal described this mapping as "the core intellectual property of your new service",
+and this repository is public under Apache-2.0. `IP_AND_LICENSING.md` §5 states that publishing
+first is the irreversible step. The engine is built so the two can be separated: it loads any
+map passed with `--map`, and the committed map covers only IANUA's own enforcement points. A
+commercial catalogue of mappings for *third-party* guardrails and clients can live in a private
+repository and be evaluated by this public engine without being disclosed.
+
+## Sources
+
+- NIST AI 100-1, *AI RMF 1.0* (Jan 2023): <https://nvlpubs.nist.gov/nistpubs/ai/nist.ai.100-1.pdf>
+- NIST AI RMF Core (subcategory text): <https://airc.nist.gov/airmf-resources/airmf/5-sec-core/>
+- NIST AI RMF Playbook, MEASURE: <https://airc.nist.gov/airmf-resources/playbook/measure/>
+- NIST AI 600-1, *Generative AI Profile* (Jul 2024): <https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf>
+- NIST AI 100-2e2025, *Adversarial Machine Learning: A Taxonomy and Terminology*: <https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-2e2025.pdf>

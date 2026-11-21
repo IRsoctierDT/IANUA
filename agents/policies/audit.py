@@ -1063,6 +1063,41 @@ class AuditLogger:
                         return report, True
             return report, False
 
+    def scan_verified(self, visitor: Callable[[Mapping[str, object]], None]) -> VerificationReport:
+        """Verify the chain, then pass every retained record to ``visitor``, under one lock.
+
+        The counterpart of :meth:`find_record` for a reader that must see
+        *every* record of the verified snapshot rather than stop at the first
+        match: ``compliance/telemetry.py`` counts enforcement decisions, and a
+        count taken over bytes other than the ones just verified is not
+        evidence of anything. Same guarantees as :meth:`find_record` — one
+        shared lock, one captured snapshot of segments, checkpoint and
+        signature — and records are visited oldest first, in chain order.
+
+        **On a failed verification ``visitor`` is never called.** That is the
+        point of putting the visit inside this method rather than handing the
+        caller the bytes: a reader cannot count a tampered chain by forgetting
+        to check the verdict, because it never receives a record from one.
+
+        Read-only: writes nothing, creates nothing. The shared lock is held
+        while ``visitor`` runs, so it must be cheap and must never call
+        :meth:`record` on this chain (the lock is not reentrant). Each record
+        is the decoded JSON object exactly as written; treat its fields as
+        untrusted unless the report's signature is ``valid``.
+        """
+        with self._shared():
+            report, segment_texts = self._verify_snapshot_locked(capture_segments=True)
+            if not report.intact:
+                return report
+            for _segment, text in segment_texts:
+                for line in text.splitlines():
+                    if not line.strip():
+                        continue
+                    record = json.loads(line)
+                    if isinstance(record, dict):
+                        visitor(record)
+            return report
+
     def _verify_report_locked(self) -> VerificationReport:
         """The verification itself. Caller holds :meth:`_shared` if available."""
         return self._verify_snapshot_locked(capture_segments=False)[0]
