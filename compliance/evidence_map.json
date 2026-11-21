@@ -1,0 +1,81 @@
+{
+  "schema": "ianua.evidence_map",
+  "version": 1,
+  "rules": [
+    {
+      "id": "PEP-TOOL-GATE",
+      "title": "Policy gate on agent and MCP tool invocations",
+      "enforcement_point": "agents/tools/guarded.py::enforce",
+      "match": {
+        "actor": {"any": true},
+        "action": {"prefix": ["tool:"]},
+        "action_class": {"any": true}
+      },
+      "report_only_actor_suffix": "[report-only]",
+      "outcomes": {
+        "allow": "allowed",
+        "deny": "blocked",
+        "require_approval": "held"
+      },
+      "framework_refs": [
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.4",
+          "rationale": "Every tool invocation an agent attempts is decided and recorded while the platform runs, which is production monitoring of the agent's behaviour at its capability boundary."
+        },
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.7",
+          "rationale": "Default-deny refusal of tool calls outside the operator allow-list is a security control on the AI system; the hash-chained decision record documents that the control operated across the period."
+        },
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MAP 3.5",
+          "rationale": "A held decision stops an action until a human approves it, so the held count shows the human-oversight path was exercised, not merely defined."
+        },
+        {
+          "framework": "NIST CSF 2.0",
+          "reference": "PR.AA-05",
+          "rationale": "Tool permissions are defined in a committed policy bundle, enforced on every invocation, and default to deny, which is least privilege applied at the agent's capability boundary."
+        },
+        {
+          "framework": "SOC 2 (Trust Services Criteria)",
+          "reference": "CC6.1",
+          "rationale": "The gate is the logical access control over the capabilities an agent can reach; the record shows it was enforced per request rather than once per session."
+        }
+      ]
+    },
+    {
+      "id": "PEP-EXEC-APPROVAL",
+      "title": "Signed per-action approval gate for containment",
+      "enforcement_point": "agents/policies/execution_approval.py::authorize",
+      "match": {
+        "actor": {"exact": ["approval"], "prefix": ["approval/"]},
+        "action": {"any": true, "exclude_prefix": ["containment:", "sandbox:", "tool:"]},
+        "action_class": {"exact": ["containment"]}
+      },
+      "report_only_actor_suffix": null,
+      "outcomes": {
+        "allow": "allowed",
+        "deny": "blocked"
+      },
+      "framework_refs": [
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MAP 3.5",
+          "rationale": "A containment action proceeds only on an Ed25519 approval from a declared human approver, bound to one capability, one target and one plan and spent once; refused approvals show the gate rejected what no human authorized."
+        },
+        {
+          "framework": "NIST CSF 2.0",
+          "reference": "PR.AA-05",
+          "rationale": "Authorization for a disruptive action is per action and expiring rather than a standing grant, which is least privilege and separation of duties between the system that proposes an action and the human who authorizes it."
+        },
+        {
+          "framework": "SOC 2 (Trust Services Criteria)",
+          "reference": "CC8.1",
+          "rationale": "A firewall alias change is made only after a recorded, signed approval of that exact change, so the authorization precedes the change and is retained with it."
+        }
+      ]
+    }
+  ]
+}

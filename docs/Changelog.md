@@ -18,6 +18,18 @@ All notable changes to this project. Versions correspond to git tags.
   `generate_report` gain `screen_audit`. A whole-tree test fails any model call site that
   does not cross the screen. Misses (homoglyphs, paraphrase, other languages, encodings) are
   pinned as misses. See `docs/PROMPT_INJECTION_SCREEN.md`.
+- **Telemetry → evidence statements (`compliance/telemetry.py`, `scripts/build_evidence_statements.py`).**
+  Evaluates the committed, versioned `compliance/evidence_map.json` over a verified audit chain and
+  prints one statement per enforcement point: the enforced population, blocked / held / allowed
+  counts, the chain head and signature status, the mapping digest, and the framework references
+  the evidence supports (indicative). Ships rules for the tool gate and the signed containment
+  approval gate. Fails closed: a missing, tampered or unsigned chain, a period reaching before
+  retention, or an unclassifiable record yields `UNSUPPORTED` with no numbers; an empty period is
+  `NO_EVIDENCE`, never "0 blocked". Report-only decisions and the sandbox's exit-code `deny` are
+  never counted as blocks. Statements carry no record content. See `docs/TELEMETRY_EVIDENCE.md`.
+- **`AuditLogger.scan_verified`**: verify a chain and visit every record of the same snapshot under
+  one lock; a failed chain is never visited. Read-only.
+- **NIST AI RMF 1.0 joins the framework catalogue** (`compliance/frameworks.py`).
 - **Dependabot PRs repair their own derived artifacts (`.github/workflows/dependabot-derived.yml`).**
   On a `dependabot/uv/` or `dependabot/npm_and_yarn/` pull request, a credential-free job
   regenerates the pip locks and SBOM, and a second job commits them with a GitHub App token
