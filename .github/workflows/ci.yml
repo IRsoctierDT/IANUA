@@ -477,10 +477,15 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin \
-            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          python scripts/check_append_only_logs.py --base "origin/${BASE_REF}"
+        #
+        # No separate fetch. This job checks out with fetch-depth: 0, which
+        # already holds origin/<base>. The explicit fetch that used to run here
+        # was anonymous (persist-credentials: false), and an anonymous fetch
+        # fails once the repository is private: measured on #353 and #354,
+        # 2026-11-21. If origin/<base> were ever absent the gate exits 2
+        # ("git merge-base ... failed"), so removing the fetch cannot turn into
+        # a silent pass.
+        run: python scripts/check_append_only_logs.py --base "origin/${BASE_REF}"
 
   build:
     name: Build package
