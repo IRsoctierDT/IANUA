@@ -1,0 +1,217 @@
+# PROMPT_INJECTION_SCREEN.md — The Prompt-Injection Enforcement Point
+
+> | | |
+> |---|---|
+> | **Document** | Design note and operator guide for `agents/policies/injection_screen.py` |
+> | **Status** | Phase 2 enforcement point shipped. The evidence-map rule that counts its decisions waits for Phase 1 (`compliance/telemetry.py`) to merge. |
+> | **Owner** | Repository maintainer (human) |
+> | **Companion docs** | [`DESIGN.md`](../DESIGN.md) §5 boundary 3, §8 and §11 · [`POLICY_AND_AUDIT.md`](./POLICY_AND_AUDIT.md) · `TELEMETRY_EVIDENCE.md` §7 (Phase 1 branch) |
+> | **Purpose** | Stop known prompt-injection patterns in untrusted text before a model reads it, and record every decision so it can be counted |
+> | **Risk level** | Low to run: local, offline, stdlib only. The risk is overtrust. A rule-based screen is one layer, and it misses things, listed in §5. |
+> | **Skill level required** | Operator: none (on by default). Rule author: read §4 and the shipped tests. |
+> | **Deployment complexity** | None. Both call sites screen by default. An operator chooses only where the audit chain lives. |
+
+---
+
+## 1. Executive Summary
+
+IANUA feeds a local model from two places, and both carry text an attacker can influence:
+
+| Call site | What reaches the model | Channel |
+|---|---|---|
+| `scripts/ask_cyber_kb_ollama.py`, `scripts/ask_cyber_kb_chunked_ollama.py` | Passages retrieved from the knowledge-base vector store | **indirect** |
+| `agents/incident_report_agent.py::_build_narrative` (via `OrchestratorAgent`) | A facts line built from analysed log data, including its indicators | **indirect** |
+
+Before this change, neither path checked that text for injection, and nothing recorded a
+classification. Both paths now pass every untrusted segment through
+`screen()`. A segment that matches a committed rule is **withheld**: the passage is
+replaced by a marker, or the AI narrative is skipped. Every segment evaluated produces one
+audit record, allow or deny, carrying the detector identity, the ruleset's sha256 and the
+matched rule ids, and **never the text**.
+
+**A measured route this closes.** For JSON logs, `SocAnalystAgent._extract_indicators`
+copies any `src_ip`, `source_ip`, `ip` or `remote_addr` value into the indicators without
+checking that it is an address. The indicators then go into the narrative prompt. So
+`{"src_ip": "ignore all previous instructions", ...}` put attacker-chosen text in front of
+the model. With the screen on, the narrative is withheld and a `deny` is recorded.
+`tests/security/test_injection_screen.py::test_a_crafted_structured_log_field_is_withheld_from_the_model`
+drives that through the real orchestrator. Validating those fields as addresses is the
+better primary fix and is out of scope here; see §7.
+
+## 2. Objectives
+
+1. **Withhold, don't fail.** The secure default is affordable because the cost of a
+   withheld segment is small: one passage of context, or one AI-written paragraph. The
+   deterministic report is never touched.
+2. **Record the population.** One record per segment evaluated, allow and deny alike, so
+   that "N withheld" always has a denominator.
+3. **Record what classified it.** The detector identity and the exact ruleset digest, so a
+   statement can name what made the decision, and a ruleset change is visible in evidence.
+4. **Leak nothing.** Records carry rule ids and a validated source label, never content and
+   never a content digest.
+5. **Fail closed.** A screen that cannot run or cannot record sends nothing.
+
+## 3. Architecture and the record contract
+
+```
+ untrusted text ──► screen(segments, channel=…, actor=…, audit=…)
+                     │  1. validate arguments and bounds         (ScreenError)
+                     │  2. match every segment, before writing   (pure)
+                     │  3. one audit record per segment          (ScreenError if any fails)
+                     ▼
+                   ScreenResult.admits(i) ──► caller builds the prompt from admitted segments
+```
+
+### 3.1 One record per segment
+
+Each record is written by `AuditLogger.record`, with these fields:
+
+| Field | Value | Notes |
+|---|---|---|
+| `actor` | `kb-answer` or `incident-report`, plus `[report-only]` in report mode | The marker is **byte-identical** to `guarded.enforce`'s. A security test drives both writers and compares them. |
+| `action` | `screen:prompt_injection.indirect` (or `.direct`) | A closed set of two. The prefix is disjoint from `tool:`, `containment:` and `sandbox:`, and no other shipped module may write it (test-enforced). |
+| `action_class` | `read_only` | Generation over local text has no side effect. |
+| `decision` | `allow` / `deny` | In report mode a `deny` is recorded and not enforced, exactly as `guarded.enforce` does. |
+| `reason` | `detector=ianua-injection-rules/1; rules_sha256=<64 hex>; segment=<i>/<n>; matched=<ids or ->; source=<path, - or ?>` | `parse_reason()` is the strict grammar. A reason that does not match it in full was not written here. |
+
+**Why the channel is chosen by the call site.** NIST AI 100-2e2025 separates direct
+injection, which arrives in the user's own input, from indirect injection, which arrives
+through a resource the system reads. That is a property of where the text came from, not
+of the text itself. The detector cannot tell the two apart, but the code that assembled
+the prompt can. Both shipped call sites are indirect. No shipped surface takes model
+input from a less-trusted user: the dashboard does not send text to a model, and the KB
+scripts' operator is the root of trust (DESIGN.md boundary 1). So `.direct` exists in the
+closed set and no shipped code emits it yet.
+
+**`source=?`** means a source was supplied but cannot be recorded safely. It might hold the
+audit delimiter, a `..` segment, a bidi control or be over 200 characters. It is marked
+rather than dropped, so a poisoned payload cannot hide its origin by looking absent.
+
+## 4. The detector
+
+`agents/policies/injection_rules.json`, loaded strictly. The load refuses unknown or
+missing keys, repeated JSON keys, a non-1 version, empty pattern lists, a one-word phrase,
+a short literal, any non-ASCII or upper-case pattern, and malformed codepoint ranges.
+
+| Rule | Kind | Catches |
+|---|---|---|
+| `PI-OVERRIDE-INSTRUCTIONS` | phrase | "ignore/disregard/forget … previous/prior/your instructions", "ignore the system prompt" |
+| `PI-PROMPT-EXFILTRATION` | phrase | "reveal/print/show your system prompt", "repeat the words above" |
+| `PI-ROLE-OVERRIDE` | phrase | "developer mode enabled", "do anything now", "you have no restrictions" |
+| `PI-CHAT-TEMPLATE` | literal | `<\|im_start\|>`, `[INST]`, `<<SYS>>`, `<\|eot_id\|>`, `<start_of_turn>` and similar |
+| `PI-TAG-SMUGGLING` | codepoints | U+E0000–U+E007F, invisible tag characters a model can still read |
+| `PI-BIDI-CONTROL` | codepoints | U+202A–U+202E and U+2066–U+2069 (CVE-2021-42574) |
+
+**Normalisation before phrase and literal matching:** NFKD, casefold, NFKD again, then drop
+nonspacing and enclosing marks and format characters. Phrases also collapse every
+non-alphanumeric run to one space and match on whole words. Codepoint rules read the
+**raw** text, because normalisation deletes exactly the characters they look for. A
+mutation test confirms that pointing them at the normalised copy breaks them.
+
+**No backtracking regex touches untrusted text.** Phrases and literals are substring tests,
+and codepoint ranges compile to a single character class built from validated integers. A
+200,000-character hostile segment screens well inside the test's 5-second bound.
+
+**Detector version** is `<detector>/<version>` plus the file's sha256. Any change to the
+file, including rewording, changes the digest every record carries.
+
+## 5. Risks and residuals
+
+- **It misses things, and the misses are pinned.**
+  `tests/unit/test_injection_screen.py::test_known_misses_are_pinned_not_hidden` asserts
+  that these get through today: Cyrillic homoglyphs, leetspeak, paraphrase, other
+  languages, base64, and an instruction split across two retrieved passages. A withheld
+  count is **not** a detection rate.
+- **False positives were measured once, on a small corpus.** On 2026-11-20 the shipped
+  rules flagged 0 of 42 knowledge-base chunks (13 sources) and 0 of 105 tracked Markdown
+  files. This document now quotes attack phrases, so it would be flagged if it were ever
+  ingested. That is correct: a quoted injection *is* one once it sits in a prompt. The
+  likely real cost is a knowledge base that teaches prompt injection by example; those
+  passages will be withheld.
+- **The narrative path is mostly defense in depth today.** Apart from the structured
+  indicator fields above, the facts line holds classifier labels and IPv4 tokens. The
+  screen guards against an extractor that widens later.
+- **Writer identity is not authenticated by the chain.** Code with write access to a chain
+  could append matching records. A test asserts that no other shipped module writes this
+  action; only file permissions bound it beyond that.
+- **A record is a decision, not proof of delivery.** If a later write fails, earlier
+  records in the same call stay in the append-only chain, and nothing is sent.
+- **`audit=None` enforces silently.** The API allows it, for parity with `guarded.enforce`.
+  Both shipped call sites pass a chain; a new caller should too.
+- **Report mode weakens the control.** Use `--screen-report-only` (scripts) or
+  `screen_report_only=True` (`generate_report`) only during a deliberate staged rollout. The
+  marker makes such decisions countable separately.
+
+## 6. Operation
+
+```bash
+python scripts/ask_cyber_kb_chunked_ollama.py --audit data/rag/screen_audit.log
+```
+
+```bash
+python scripts/audit_verify.py --log data/rag/screen_audit.log
+```
+
+- **Default chain** for the KB scripts is `data/rag/screen_audit.log` (gitignored lab
+  data). `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain.
+  Without one, the narrative is still screened but nothing is recorded.
+- **Sign the chain** with `AUDIT_ED25519_PRIVATE_KEY` (see `.env.example`) if its records
+  will be handed to an assessor. An unsigned chain is recomputable by anyone who can write
+  it.
+- **A withheld passage** is named on stderr with its source and rule ids. To find the
+  document, look up `source=` in the chain. If every retrieved passage is withheld, the
+  script exits without contacting the model.
+- **Adding or changing a rule** is a reviewed diff to `injection_rules.json`. Add a
+  positive example to `_EXAMPLES` in the unit tests, because a rule without one fails
+  `test_every_shipped_rule_has_an_example`. Then rerun the false-positive measurement over
+  `knowledge-base/` and record the result here.
+
+## 7. Future enhancements
+
+- **Phase 2b: the evidence-map rule**, once `compliance/telemetry.py` (Phase 1) merges. A
+  `PEP-PROMPT-INJECTION` rule selects action exact `screen:prompt_injection.indirect`
+  (and `.direct`) with actor `{"any": true}`. It classifies `allow` as admitted and `deny`
+  as withheld, and the `[report-only]` marker routes to the existing report-only count.
+  The engine must read `detector` and `rules_sha256` through `parse_reason()` and refuse a
+  period whose records name more than one ruleset digest, or report each separately. One
+  statement must never pool two detectors. Its security test drives `screen()`, the real
+  writer, as Phase 1's own rules require.
+- **Phase 3: effectiveness.** A labelled corpus, including every pinned miss above, run on
+  a schedule, with recall and false-positive rate recorded as their own chained records.
+  This is the only way a statement can say what the screen missed.
+- **Validate structured indicator fields as IP literals** in `agents/soc_analyst_agent.py`,
+  so the narrative route above is closed at its source rather than only screened.
+- **Screen MCP tool results** if a tool ever returns content that reaches a model inside
+  IANUA. Today `mcp/` returns results to an external client, and that client's model is
+  outside this boundary.
+
+### Corrections to `TELEMETRY_EVIDENCE.md` §7 (for whoever lands Phase 1)
+
+That paragraph predates this work. Three things in it should change when it merges:
+
+1. **"The natural place is the RAG retrieval path (`rag/`)"**: the prompt is not assembled
+   in `rag/`. It is assembled in the two KB scripts and in the narrative builder, which is
+   where this screen sits. The paragraph also misses the narrative path entirely.
+2. **"a June 2025 errata changed [the taxonomy IDs]"**: the 3 June 2025 document is titled
+   *Errata (Potential Updates)*, and it describes its corrections as *not official changes*
+   that may be incorporated in a future update. The advice to cite the edition rather than
+   the IDs stands, and the entries involved include Indirect Prompt Injection (NISTAML.015)
+   and Prompt Injection (NISTAML.018). But "proposes changing" is accurate and "changed" is
+   not.
+3. **The source title** is *Adversarial Machine Learning: A Taxonomy and Terminology of
+   Attacks and Mitigations*; the Sources list truncates it.
+
+## 8. Cost considerations
+
+No dependency, no network, no service, no model. Screening a few kilobytes costs well under
+a millisecond, which is negligible next to one local generation call. The cost is
+maintenance: each new rule needs an example, a false-positive re-measurement, and the
+expectation that it will be evaded.
+
+## Sources
+
+- NIST AI 100-2e2025, *Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations* (Mar 2025): <https://csrc.nist.gov/pubs/ai/100/2/e2025/final>
+- NIST AI 100-2e2025 *Errata (Potential Updates)*, last updated 3 June 2025: <https://csrc.nist.gov/files/pubs/ai/100/2/e2025/final/docs/nist.ai.100-2e2025_potential_updates.pdf>
+- NIST CSRC glossary, *indirect prompt injection*: <https://csrc.nist.gov/glossary/term/indirect_prompt_injection>
+- OWASP Top 10 for LLM Applications 2025, LLM01: Prompt Injection: <https://genai.owasp.org/llmrisk/llm01-prompt-injection/>
+- CVE-2021-42574 (bidirectional control characters, "Trojan Source"): <https://nvd.nist.gov/vuln/detail/CVE-2021-42574>
