@@ -5,6 +5,19 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A prompt-injection enforcement point on both paths that feed a model
+  (`agents/policies/injection_screen.py`).** Retrieved passages in
+  `scripts/ask_cyber_kb_ollama.py` and `scripts/ask_cyber_kb_chunked_ollama.py`, and the
+  log-derived facts line in the incident report's AI narrative, are screened as *indirect*
+  input against a committed, digest-identified ruleset (`agents/policies/injection_rules.json`).
+  A match is withheld, never sent: a passage is replaced by a marker, and the narrative is
+  skipped with a note. If every passage is withheld, or the screen cannot record, nothing is
+  sent. Every segment evaluated is one audit record, allow or deny, carrying the detector,
+  ruleset sha256 and rule ids, and no content. The KB scripts gain `--audit` (default
+  `data/rag/screen_audit.log`) and `--screen-report-only`. `OrchestratorAgent` and
+  `generate_report` gain `screen_audit`. A whole-tree test fails any model call site that
+  does not cross the screen. Misses (homoglyphs, paraphrase, other languages, encodings) are
+  pinned as misses. See `docs/PROMPT_INJECTION_SCREEN.md`.
 - **Evidence contract Surface 4: the ATB audit chain, record format v1 as shipped**
   (`docs/EVIDENCE_CONTRACT.md` §8A, `evidence-contract/0.2-draft`). It pins the envelope, the digest
   (`at` hashed only when present), the checkpoint, ten reader rules with a reason code each, what an
@@ -123,6 +136,13 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **Two CI checks failed on every pull request once the repository went private.** "Status page in sync" and
+  "Penthera: dependency capability diff" each ran an anonymous `git fetch` after a checkout that keeps no
+  credential, which a private repository refuses. `ci.yml` drops its fetch, which was redundant under
+  `fetch-depth: 0`. Penthera's `deps` checkout now persists the job token by owner decision; the cost is
+  recorded in the workflow, `security/third-party-actions.json` and DESIGN §11. `test_workflow_permissions.py`
+  gains a `PERSISTED_CHECKOUTS` allow-list and a guard that fails any `git` network call in a job holding no
+  persisted credential, so no later change can reintroduce a step that works only while the repository is public.
 - **The MCP trust broker authorized the caller's raw arguments.** A broker granting `public/` allowed
   `public/../private/secret.txt`, and the handler then read `private/secret.txt` (measured; the root
   still bounded it, and nothing shipped had a binding). Each tool's `validate` step now runs before
