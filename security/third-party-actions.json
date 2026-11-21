@@ -77,7 +77,7 @@
         "fail-on: none, so findings never fail the step",
         "the workflow is not one of \u00a78's required checks",
         "two write grants only (pull-requests for one comment, security-events for one SARIF upload)",
-        "checkout does not persist credentials",
+        "the agents checkout does not persist credentials. The deps checkout DOES, by owner decision on 2026-11-21 after the repository went private, so the base fetch authenticates. Cost: the Run Penthera step -- the unreviewed bin/penthera.js bundle, which before received no token (only the comment step and upload-sarif did) -- can read a token with pull-requests: write and security-events: write from .git/config. The credential-free alternative, fetch-depth: 0, was offered and declined. tests/security/test_penthera_boundary.py and test_workflow_permissions.py pin the exemption to this one checkout",
         "mode: scan is structurally excluded and mode: agents is reachable only by manual dispatch",
         "penthera-version asserts 2.2.0, so a re-pointed ref fails closed -- a vendor-supplied layer",
         "tests/security/test_penthera_boundary.py",

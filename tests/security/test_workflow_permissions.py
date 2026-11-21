@@ -25,10 +25,21 @@ AGENTS.md §3 or §8 claim:
 * **The set of (workflow, job, scope) write grants is exactly this list.** A new
   write is a deliberate edit that fails here first, with the reason beside it.
 * **Every ``uses:`` is pinned to a full commit SHA with a version comment, and
-  every checkout leaves the token off disk.** ``tests/security/
+  every checkout leaves the token off disk** — except the checkouts named in
+  ``PERSISTED_CHECKOUTS``, each with its reason. ``tests/security/
   test_scorecard_boundary.py`` asserts both for ``scorecard.yml``; this extends
   them to the other ten files. A tag is mutable, a commit is not, and a
-  persisted credential is reachable by every later step in the job. The
+  persisted credential is reachable by every later step in the job, so an
+  exemption is a named decision that fails here when it appears, and fails
+  again if it outlives the checkout it names.
+* **No ``run:`` step makes a ``git`` network call in a job that holds no
+  persisted credential.** Such a call is anonymous, and an anonymous read of
+  this repository works only while it is public. Measured on 2026-11-21: the
+  repository went private and ``ci.yml``'s append-only-log gate failed on every
+  pull request at ``git fetch`` ("could not read Username"), with nothing in the
+  diff of any of them to blame. The rule is visibility-independent by
+  construction: a job either lets ``actions/checkout`` fetch what it needs (it
+  authenticates, then removes the token) or holds a named persisted credential. The
   ``uses:`` values are taken from the *parsed* jobs and steps, not from a line
   regex alone: review measured that ``- {uses: actions/checkout@main, ...}``
   and ``"uses": actions/setup-python@main`` matched no line the regex looked
@@ -116,6 +127,49 @@ WRITE_GRANTS: dict[tuple[str, str], dict[str, str]] = {
 }
 
 
+#: Checkouts allowed to persist the job token, and why. Anything else fails, and
+#: an entry whose checkout no longer persists fails too. Keyed (workflow, job).
+PERSISTED_CHECKOUTS: dict[tuple[str, str], str] = {
+    ("penthera.yml", "deps"): (
+        "owner decision 2026-11-21: the repository went private, and the third-party "
+        "action's own base fetch needs a credential. The cost is recorded in the "
+        "workflow header, security/third-party-actions.json and DESIGN.md section 11."
+    ),
+}
+
+#: A ``git`` subcommand that talks to a remote. Matched per non-comment line.
+_GIT_NETWORK = re.compile(r"\bgit\b.*\b(fetch|pull|push|clone|ls-remote)\b")
+
+
+def _is_checkout(step: dict[Any, Any]) -> bool:
+    return str(step.get("uses", "")).lower().startswith("actions/checkout@")
+
+
+def _persisting_checkouts(workflow: dict[Any, Any]) -> list[tuple[str, int]]:
+    """(job, step index) of every checkout that does not set ``persist-credentials: false``."""
+    return [
+        (job_name, index)
+        for job_name, job in workflow["jobs"].items()
+        for index, step in enumerate(job.get("steps") or [])
+        if _is_checkout(step) and (step.get("with") or {}).get("persist-credentials") is not False
+    ]
+
+
+def _anonymous_git_network_steps(workflow: dict[Any, Any]) -> list[str]:
+    """``job/index: line`` for each git network call in a job holding no persisted credential."""
+    persisted = {job_name for job_name, _ in _persisting_checkouts(workflow)}
+    found = []
+    for job_name, job in workflow["jobs"].items():
+        if job_name in persisted:
+            continue
+        for index, step in enumerate(job.get("steps") or []):
+            for line in str(step.get("run", "")).splitlines():
+                code = line.strip()
+                if code and not code.startswith("#") and _GIT_NETWORK.search(code):
+                    found.append(f"{job_name}/{index}: {code}")
+    return found
+
+
 def _load(path: Path) -> dict[Any, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict), f"{path.name} must parse to a mapping"
@@ -201,11 +255,78 @@ def test_every_action_is_pinned_to_a_full_commit_sha_with_a_version_comment(
 @pytest.mark.security
 @pytest.mark.parametrize("path", _WORKFLOWS, ids=lambda p: p.name)
 def test_every_checkout_leaves_the_token_off_disk(path: Path) -> None:
+    """Only a checkout named in ``PERSISTED_CHECKOUTS`` persists, and it says so explicitly."""
+    workflow = _load(path)
     persisting = [
         f"{job_name}/{index}"
-        for job_name, job in _load(path)["jobs"].items()
-        for index, step in enumerate(job.get("steps") or [])
-        if str(step.get("uses", "")).lower().startswith("actions/checkout@")
-        and (step.get("with") or {}).get("persist-credentials") is not False
+        for job_name, index in _persisting_checkouts(workflow)
+        if (path.name, job_name) not in PERSISTED_CHECKOUTS
     ]
     assert not persisting, f"{path.name}: checkouts persisting credentials: {persisting}"
+    for job_name, index in _persisting_checkouts(workflow):
+        step = workflow["jobs"][job_name]["steps"][index]
+        assert (step.get("with") or {}).get("persist-credentials") is True, (
+            f"{path.name}/{job_name}: an exempt checkout must set persist-credentials: true "
+            "explicitly, so the decision is visible in the diff rather than a default"
+        )
+
+
+@pytest.mark.security
+def test_every_persisted_checkout_exemption_is_still_in_use() -> None:
+    """An exemption that outlives its checkout would silently pre-approve the next one."""
+    persisting = {
+        (path.name, job_name)
+        for path in _WORKFLOWS
+        for job_name, _ in _persisting_checkouts(_load(path))
+    }
+    assert set(PERSISTED_CHECKOUTS) <= persisting, (
+        f"stale persisted-checkout exemptions: {sorted(set(PERSISTED_CHECKOUTS) - persisting)}"
+    )
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("path", _WORKFLOWS, ids=lambda p: p.name)
+def test_no_step_depends_on_reading_the_repository_anonymously(path: Path) -> None:
+    """A git network call needs a credential the job holds, whatever the repository's visibility."""
+    found = _anonymous_git_network_steps(_load(path))
+    assert not found, (
+        f"{path.name}: git network calls in jobs that persist no credential, which work "
+        f"only while the repository is public (use the checkout's fetch-depth instead): {found}"
+    )
+
+
+@pytest.mark.security
+def test_the_anonymous_git_rule_catches_the_step_that_broke_on_2026_11_21() -> None:
+    """Driven against the exact step ci.yml carried, so the rule above is not vacuous."""
+    broken = {
+        "jobs": {
+            "status-page-sync": {
+                "steps": [
+                    {
+                        "uses": f"actions/checkout@{'0' * 40}",
+                        "with": {"persist-credentials": False, "fetch-depth": 0},
+                    },
+                    {
+                        "run": 'git fetch --no-tags origin \\\n  "+refs/heads/main:refs/remotes/origin/main"\n'
+                        'python scripts/check_append_only_logs.py --base "origin/main"\n'
+                    },
+                ]
+            }
+        }
+    }
+    assert _anonymous_git_network_steps(broken) == [
+        "status-page-sync/1: git fetch --no-tags origin \\"
+    ]
+    persisted: dict[str, Any] = {
+        "jobs": {
+            "j": {
+                "steps": [
+                    {"uses": f"actions/checkout@{'0' * 40}", "with": {"persist-credentials": True}},
+                    {"run": "git -C . fetch origin main"},
+                ]
+            }
+        }
+    }
+    assert _anonymous_git_network_steps(persisted) == []
+    commented = {"jobs": {"j": {"steps": [{"run": "# git fetch is not run here\necho ok"}]}}}
+    assert _anonymous_git_network_steps(commented) == []
