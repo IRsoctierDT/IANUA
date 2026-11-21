@@ -209,25 +209,53 @@ def test_the_workflow_requests_no_write_beyond_the_two_it_needs() -> None:
         )
 
 
-@pytest.mark.security
-def test_no_checkout_persists_credentials_for_the_third_party_action() -> None:
-    """The action runs after checkout; it must not inherit a git credential.
+#: The one job whose checkout persists the token, by owner decision on 2026-11-21.
+_PERSISTING_JOBS = frozenset({"deps"})
 
-    ``persist-credentials: false`` keeps the token out of ``.git/config``,
-    where any later step — including upstream's — could read it. The deps
-    mode's own ``git fetch`` of the pull request base is anonymous against
-    this public repository, so nothing needs it.
+
+@pytest.mark.security
+def test_only_the_deps_checkout_persists_credentials_for_the_third_party_action() -> None:
+    """Exactly one checkout here leaves the token on disk, and it says so explicitly.
+
+    A persisted credential sits in ``.git/config``, where every later step can
+    read it, upstream's included. This assertion used to require
+    ``persist-credentials: false`` everywhere, on the ground that the deps
+    mode's own ``git fetch`` of the pull request base "is anonymous against
+    this public repository". That premise ended on 2026-11-21, when the
+    repository went private and the anonymous fetch began failing. The owner
+    chose to persist the token on the ``deps`` checkout rather than let the
+    checkout fetch the base itself (``fetch-depth: 0``, which needs no
+    credential and was offered). So the rule is now an exemption for that one
+    job, explicit and nowhere else:
+
+    * ``deps`` must set ``persist-credentials: true`` in so many words, so the
+      decision shows in a diff and cannot arrive as a removed line;
+    * every other checkout, ``agents`` included (it fetches no base), must set
+      ``false``.
+
+    What the exemption costs is recorded where a reviewer reads it: the
+    workflow header, the ``danoszz/penthera`` record in
+    ``security/third-party-actions.json`` and ``DESIGN.md`` section 11 — the
+    unreviewed bundled scanner can now read a token with
+    ``pull-requests: write`` and ``security-events: write``.
     """
     for name, job in _jobs().items():
         for step in job.get("steps") or []:
             if not str(step.get("uses", "")).startswith("actions/checkout@"):
                 continue
-            inputs = step.get("with") or {}
-            assert inputs.get("persist-credentials") is False, (
-                f"the checkout in job {name!r} does not set "
-                "persist-credentials: false, so the token is written to "
-                ".git/config before third-party code runs."
-            )
+            persist = (step.get("with") or {}).get("persist-credentials")
+            if name in _PERSISTING_JOBS:
+                assert persist is True, (
+                    f"the checkout in job {name!r} must set persist-credentials: true "
+                    "explicitly: its exemption is a recorded decision, not a default."
+                )
+            else:
+                assert persist is False, (
+                    f"the checkout in job {name!r} does not set "
+                    "persist-credentials: false, so the token is written to "
+                    ".git/config before third-party code runs."
+                )
+    assert set(_jobs()) >= _PERSISTING_JOBS, "an exempt job no longer exists"
 
 
 @pytest.mark.security

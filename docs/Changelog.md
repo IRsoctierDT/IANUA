@@ -131,6 +131,13 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **Two CI checks failed on every pull request once the repository went private.** "Status page in sync" and
+  "Penthera: dependency capability diff" each ran an anonymous `git fetch` after a checkout that keeps no
+  credential, which a private repository refuses. `ci.yml` drops its fetch, which was redundant under
+  `fetch-depth: 0`. Penthera's `deps` checkout now persists the job token by owner decision; the cost is
+  recorded in the workflow, `security/third-party-actions.json` and DESIGN §11. `test_workflow_permissions.py`
+  gains a `PERSISTED_CHECKOUTS` allow-list and a guard that fails any `git` network call in a job holding no
+  persisted credential, so no later change can reintroduce a step that works only while the repository is public.
 - **The Pending Approvals tab refused every audit chain ATB writes with a clock or after a rotation.**
   Measured against vectors ATB's own writer generates: 6 of 8 real chains were refused (`record hash
   mismatch` for a clocked one, `chain break` for a rotated one), and a forged `at` on a clockless record
