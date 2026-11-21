@@ -126,7 +126,16 @@ a more-trusted one. Crossing one requires validation and (often) an approval gat
    to a shell, file path, or query without sanitization.
 3. **External/LLM data → RAG/Logic** — model output and ingested documents are untrusted.
    Validate schemas; never deserialize untrusted data unsafely; guard against prompt
-   injection influencing tool calls.
+   injection influencing tool calls. **Text an attacker can influence crosses
+   `agents/policies/injection_screen.py` before a model reads it.** That means a retrieved
+   passage in the KB-answer scripts, and the log-derived facts line in the incident
+   narrative. A segment matching a committed rule is withheld, never sent, and every
+   segment evaluated is one audit record (`screen:prompt_injection.indirect`, allow or
+   deny) carrying the detector, the ruleset digest and rule ids, and no content. A
+   whole-tree test fails any shipped `generate(...)` call site that does not import and
+   call the screen. It is rule-based and its misses are pinned
+   (`docs/PROMPT_INJECTION_SCREEN.md` §5), so it is one layer beside the allow-listed tool
+   surface, not a replacement for it.
 4. **System → Filesystem/Network** — filesystem reach is scoped to the project and lab
    `data/`, **with one licensed exception**: `collect/` reads log files on the node it runs
    on, read-only and declared-only, which is boundary 14 below and the `AGENTS.md` §5
@@ -861,7 +870,7 @@ cannot tell which kind it has. Pages publication keeps its own
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Prompt injection steering tool calls | Unauthorized action | Allow-listed tools, input validation, human gates |
+| Prompt injection steering tool calls | Unauthorized action | Allow-listed tools, input validation, human gates; untrusted model input withheld on a rule match by `agents/policies/injection_screen.py`, each decision audited (boundary 3) |
 | Secret leakage in code/logs | Credential compromise | Secret scanning in pre-commit + CI; `.env.example` only |
 | Unsafe shell/exec from LLM output | RCE / data loss | Sanitize inputs; avoid shell where possible; sandbox |
 | Dependency vulnerability | Supply-chain compromise | `pip-audit` SCA; pinned, justified deps |

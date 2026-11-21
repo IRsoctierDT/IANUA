@@ -20,9 +20,15 @@ from pathlib import Path
 
 from agents import __version__
 from agents.mitre_mapper_agent import MitreMapperAgent
+from agents.policies.audit import AuditLogger
+from agents.policies.injection_screen import screen
+from agents.policies.principal import Principal
 from agents.soc_analyst_agent import SocAnalystAgent
 from agents.tools.llm import Generator
 from agents.tools.validation import ValidationError
+
+#: Who the prompt-injection screen records as the actor for the narrative path.
+NARRATIVE_SCREEN_ACTOR = Principal("incident-report")
 
 _NARRATIVE_SYSTEM = (
     "You are a SOC analyst assistant. In 2-3 sentences, summarize ONLY the facts "
@@ -102,11 +108,26 @@ def _md_code(text: str) -> str:
     return _sanitize(text).replace("`", "'")
 
 
-def _build_narrative(soc: dict, mitre: dict, generator: Generator | None) -> str:
+def _build_narrative(
+    soc: dict,
+    mitre: dict,
+    generator: Generator | None,
+    *,
+    screen_audit: AuditLogger | None = None,
+    screen_report_only: bool = False,
+) -> str:
     """Return an AI-generated narrative, or a clear note when it is off/unavailable.
 
     Opt-in and fail-soft: with no generator the deterministic report is unchanged;
     if the local model errors, the section records that rather than failing the report.
+
+    The facts line carries log-derived indicators, which is *indirect* model input in
+    NIST AI 100-2e2025's sense: it arrives through a resource the system reads, not
+    from the operator. It therefore crosses
+    :func:`agents.policies.injection_screen.screen` before the generator sees it.
+    A flagged line is withheld (the section says so and nothing is sent) unless
+    ``screen_report_only`` is set. A screen that cannot run or cannot record also
+    withholds. ``screen_audit`` receives one decision per report, allow or deny.
 
     Security consideration: model output is **untrusted** — the prompt carries
     log-derived indicators, so a crafted log line can steer what comes back. Both
@@ -124,6 +145,28 @@ def _build_narrative(soc: dict, mitre: dict, generator: Generator | None) -> str
         f"({soc.get('severity_score')}/100); indicators={soc.get('indicators')}; "
         f"mitre={mitre.get('technique_id')} {mitre.get('technique')}."
     )
+    try:
+        verdict = screen(
+            [facts],
+            channel="indirect",
+            actor=NARRATIVE_SCREEN_ACTOR,
+            audit=screen_audit,
+            report_only=screen_report_only,
+        )
+    except ValidationError:
+        # Fail closed: a screen that cannot run, or cannot record its decision, is
+        # not a screen that passed. The detail stays out of a client deliverable.
+        return (
+            "_AI narrative withheld: the prompt-injection screen could not run, so "
+            "nothing was sent to the model. All findings above are deterministic and "
+            "unaffected._"
+        )
+    if verdict.withheld:
+        return (
+            "_AI narrative withheld: the log-derived input matched the prompt-injection "
+            f"screen ({', '.join(verdict.rule_ids())}), so nothing was sent to the model. "
+            "All findings above are deterministic and unaffected._"
+        )
     # Prefer grammar-constrained JSON when the backend supports it (e.g. llama.cpp),
     # so the narrative is structured and parseable rather than free text.
     generate_json = getattr(generator, "generate_json", None)
@@ -369,6 +412,8 @@ class IncidentReportAgent:
         citations_verified: bool = False,
         generator: Generator | None = None,
         pdf_path: str | None = None,
+        screen_audit: AuditLogger | None = None,
+        screen_report_only: bool = False,
     ) -> Path:
         """Write a markdown incident report.
 
@@ -391,6 +436,11 @@ class IncidentReportAgent:
         does). This report agent does not re-verify; the default (``False``)
         renders a neutral heading so a direct caller cannot mislabel
         unchecked citations as verified.
+
+        ``screen_audit`` is the audit chain that records the prompt-injection screen's
+        decision on the AI narrative's input. Without one the screen still enforces,
+        but leaves no evidence that it ran. ``screen_report_only`` records a would-be
+        withholding without withholding; use it only during a deliberate staged rollout.
         """
         if not isinstance(log_text, str):
             raise ValueError("log_text must be a string.")
@@ -409,7 +459,13 @@ class IncidentReportAgent:
         target.parent.mkdir(parents=True, exist_ok=True)
 
         indicators = soc_result.get("indicators", [])
-        narrative = _build_narrative(soc_result, mitre_result, generator)
+        narrative = _build_narrative(
+            soc_result,
+            mitre_result,
+            generator,
+            screen_audit=screen_audit,
+            screen_report_only=screen_report_only,
+        )
 
         report = f"""# Incident Report
 
