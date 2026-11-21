@@ -5,6 +5,11 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Evidence contract Surface 4: the ATB audit chain, record format v1 as shipped**
+  (`docs/EVIDENCE_CONTRACT.md` §8A, `evidence-contract/0.2-draft`). It pins the envelope, the digest
+  (`at` hashed only when present), the checkpoint, ten reader rules with a reason code each, what an
+  active-segment reader does not prove, and v1's known weaknesses. Its vectors are one file ATB's writer
+  generates and gates in its own CI, pinned as V7 (§9.6). Defects D-3, D-4 and D-5 are recorded, all measured.
 - **Dependabot PRs repair their own derived artifacts (`.github/workflows/dependabot-derived.yml`).**
   On a `dependabot/uv/` or `dependabot/npm_and_yarn/` pull request, a credential-free job
   regenerates the pip locks and SBOM, and a second job commits them with a GitHub App token
