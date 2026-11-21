@@ -99,6 +99,21 @@
 # refused and logged as a warning. The diff reads the base from the checkout's
 # full history instead (`fetch-depth: 0` on the `deps` job).
 #
+# That base fetch is AUTHENTICATED, by a recorded owner decision rather than a
+# default. It ran anonymously while this repository was public. On 2026-11-21
+# the repository went private and the anonymous fetch began failing ("could not
+# read Username"), so the owner chose to persist the job token on the `deps`
+# checkout and let the action's own fetch authenticate. The cost, stated: the
+# token (contents: read, pull-requests: write, security-events: write) sits in
+# .git/config for the rest of the job, so the "Run Penthera" step -- the
+# bundled scanner `bin/penthera.js`, which the review record lists as unread and
+# which received no token before -- can now read it. A credential-free
+# alternative (`fetch-depth: 0`, after which the action skips its fetch) was
+# offered and declined. The exemption is this one checkout: `agents` does not
+# fetch a base and does not persist, and tests/security/test_penthera_boundary.py
+# and test_workflow_permissions.py fail if any other checkout persists. See
+# DESIGN.md section 11, 2026-11-21, and security/third-party-actions.json.
+#
 # `agents` audits the surface §5 cares about most in this repository —
 # `CLAUDE.md`, `AGENTS.md`, `mcp/`, `agents/` — but it parses YAML frontmatter,
 # and `yaml` is the action's one runtime dependency and is NOT vendored

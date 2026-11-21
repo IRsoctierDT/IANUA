@@ -209,9 +209,9 @@ def test_the_workflow_requests_no_write_beyond_the_two_it_needs() -> None:
         )
 
 
-@pytest.mark.security
-def test_no_checkout_persists_credentials_for_the_third_party_action() -> None:
-    """The action runs after checkout; it must not inherit a git credential.
+#: The one job whose checkout persists the token, by owner decision on 2026-11-21.
+_PERSISTING_JOBS = frozenset({"deps"})
+
 
     ``persist-credentials: false`` keeps the token out of ``.git/config``,
     where any later step — including upstream's — could read it. The deps
@@ -224,12 +224,19 @@ def test_no_checkout_persists_credentials_for_the_third_party_action() -> None:
         for step in job.get("steps") or []:
             if not str(step.get("uses", "")).startswith("actions/checkout@"):
                 continue
-            inputs = step.get("with") or {}
-            assert inputs.get("persist-credentials") is False, (
-                f"the checkout in job {name!r} does not set "
-                "persist-credentials: false, so the token is written to "
-                ".git/config before third-party code runs."
-            )
+            persist = (step.get("with") or {}).get("persist-credentials")
+            if name in _PERSISTING_JOBS:
+                assert persist is True, (
+                    f"the checkout in job {name!r} must set persist-credentials: true "
+                    "explicitly: its exemption is a recorded decision, not a default."
+                )
+            else:
+                assert persist is False, (
+                    f"the checkout in job {name!r} does not set "
+                    "persist-credentials: false, so the token is written to "
+                    ".git/config before third-party code runs."
+                )
+    assert set(_jobs()) >= _PERSISTING_JOBS, "an exempt job no longer exists"
 
 
 @pytest.mark.security
