@@ -131,7 +131,10 @@ AUDIT_ED25519_PUBLIC_KEY=<public key hex> python scripts/build_evidence_statemen
 ```
 
 Add `--format json` for an export bundle (each object includes the rendered `statement`).
-Add `--rule PEP-TOOL-GATE` to evaluate one control. Exit codes:
+Add `--rule PEP-TOOL-GATE` to report one control. `--rule` narrows the output, not the
+evaluation: every rule in the map still takes part in the scan, so a record matching the
+selected rule and an unselected one is still an overlap and the statement is still
+UNSUPPORTED. Exit codes:
 
 | Exit | Meaning | Response |
 |---|---|---|

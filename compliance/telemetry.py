@@ -642,6 +642,15 @@ def build_statements(
     ``allow_unsigned`` admits a chain with no head signature. It is off by
     default because hash-linking alone is recomputable by anyone who can write
     the file; when on, every statement says the chain is unsigned.
+
+    ``rule_ids`` chooses which statements are *returned*, never which rules are
+    *evaluated*. Every rule in the map takes part in the scan, so a record that
+    matches a selected rule and an unselected one is still an overlap and the
+    selected statement is still UNSUPPORTED. Scanning only the selected rules
+    would let a reporting option turn ambiguous attribution into apparently
+    valid evidence for the same chain and the same mapping digest. An empty
+    selection raises rather than returning no statements, which a caller could
+    read as "nothing unsupported".
     """
     for value, name in ((since, "since"), (until, "until"), (generated_at, "generated_at")):
         _require_aware(value, name)
@@ -651,10 +660,13 @@ def build_statements(
         raise ValueError("the period has not ended; a statement needs a complete population")
     rules = evidence_map.rules
     if rule_ids is not None:
-        unknown = sorted(set(rule_ids) - {r.id for r in rules})
+        wanted = frozenset(rule_ids)
+        if not wanted:
+            raise ValueError("rule_ids selects no rule; pass None to report every rule")
+        unknown = sorted(wanted - {r.id for r in evidence_map.rules})
         if unknown:
             raise ValueError(f"unknown rule id(s): {', '.join(unknown)}")
-        rules = tuple(r for r in rules if r.id in set(rule_ids))
+        rules = tuple(r for r in evidence_map.rules if r.id in wanted)
 
     def statement(
         rule: EvidenceRule,
@@ -686,7 +698,9 @@ def build_statements(
 
     if not logger.exists():
         return refuse_all("no audit chain exists at the given path")
-    scan = _Scan(rules=rules, since=since, until=until)
+    # The whole map, not ``rules``: overlap is a property of the map, and a
+    # rule left out of the scan cannot be seen to overlap the one reported.
+    scan = _Scan(rules=evidence_map.rules, since=since, until=until)
     report = logger.scan_verified(scan.visit)
     if not report.intact:
         return refuse_all(

@@ -206,6 +206,39 @@ def test_cli_exit_2_refuses_before_reading(signed_chain: Path, extra: list[str])
     assert cli.main(["--log", str(signed_chain), *extra], clock=lambda: NOW) == cli.EXIT_REFUSED
 
 
+def test_cli_rule_flag_cannot_hide_an_overlap(
+    signed_chain: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The review's reproduction on #351, through the CLI: a map holding the tool
+    gate twice, with ``--rule`` naming one copy, must still exit 1."""
+    raw = json.loads(DEFAULT_MAP_PATH.read_text())
+    twin = json.loads(json.dumps(raw["rules"][0]))
+    twin["id"] = "PEP-TOOL-GATE-TWIN"
+    raw["rules"].append(twin)
+    overlapping = tmp_path / "map.json"
+    overlapping.write_text(json.dumps(raw))
+    code = cli.main(
+        [
+            "--log",
+            str(signed_chain),
+            "--since",
+            SINCE,
+            "--until",
+            UNTIL,
+            "--map",
+            str(overlapping),
+            "--rule",
+            "PEP-TOOL-GATE",
+        ],
+        clock=lambda: NOW,
+    )
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_UNSUPPORTED
+    assert "[UNSUPPORTED] PEP-TOOL-GATE" in out
+    assert "overlap" in out
+    assert "PEP-TOOL-GATE-TWIN" not in out  # selection still narrows the output
+
+
 def test_cli_exit_2_on_an_invalid_map(signed_chain: Path, tmp_path: Path) -> None:
     bad = tmp_path / "map.json"
     bad.write_text(
