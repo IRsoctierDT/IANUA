@@ -5,6 +5,19 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A prompt-injection enforcement point on both paths that feed a model
+  (`agents/policies/injection_screen.py`).** Retrieved passages in
+  `scripts/ask_cyber_kb_ollama.py` and `scripts/ask_cyber_kb_chunked_ollama.py`, and the
+  log-derived facts line in the incident report's AI narrative, are screened as *indirect*
+  input against a committed, digest-identified ruleset (`agents/policies/injection_rules.json`).
+  A match is withheld, never sent: a passage is replaced by a marker, and the narrative is
+  skipped with a note. If every passage is withheld, or the screen cannot record, nothing is
+  sent. Every segment evaluated is one audit record, allow or deny, carrying the detector,
+  ruleset sha256 and rule ids, and no content. The KB scripts gain `--audit` (default
+  `data/rag/screen_audit.log`) and `--screen-report-only`. `OrchestratorAgent` and
+  `generate_report` gain `screen_audit`. A whole-tree test fails any model call site that
+  does not cross the screen. Misses (homoglyphs, paraphrase, other languages, encodings) are
+  pinned as misses. See `docs/PROMPT_INJECTION_SCREEN.md`.
 - **Telemetry → evidence statements (`compliance/telemetry.py`, `scripts/build_evidence_statements.py`).**
   Evaluates the committed, versioned `compliance/evidence_map.json` over a verified audit chain and
   prints one statement per enforcement point: the enforced population, blocked / held / allowed
