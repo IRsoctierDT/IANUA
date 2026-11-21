@@ -25,10 +25,13 @@ alike, so the population is complete and not only the refusals):
   screen decides only whether a segment may reach the model.
 * ``decision`` — ``allow`` (no rule matched) or ``deny`` (at least one matched). In
   report mode a ``deny`` is recorded and **not** enforced, as ``guarded.enforce`` does.
-* ``reason`` — the detector identity and version, the sha256 of the committed ruleset,
-  the segment position, the matched rule ids and a validated source label. Nothing
-  else. :func:`parse_reason` is the strict grammar, and a record whose reason does not
-  match it in full is not one this module wrote.
+* ``reason`` — the detector identity and version, the matching engine's version, the
+  sha256 of the committed ruleset, the segment position, the matched rule ids and a
+  validated source label. Nothing else. :func:`parse_reason` is the strict grammar, and
+  a record whose reason does not match it in full is not one this module wrote. The
+  ruleset digest identifies *what* is matched; :data:`ENGINE_VERSION` identifies *how*.
+  A change to normalisation changes which inputs are caught without changing the file,
+  so both are needed to say which detector made a decision.
 
 Security considerations (AGENTS.md §3, §5):
 
@@ -47,9 +50,17 @@ Security considerations (AGENTS.md §3, §5):
 * **Evasion resistance is bounded and stated.** Text is NFKD-normalised, casefolded,
   stripped of combining marks and invisible format characters, and split on any
   non-alphanumeric character before phrase matching. That defeats case, width,
-  accents, punctuation and zero-width splitting. It does **not** defeat homoglyphs
-  (Cyrillic U+043E for ``o``), leetspeak, paraphrase, other languages or encodings.
-  ``tests/unit/test_injection_screen.py`` pins each of those misses so a later
+  accents and punctuation, and an invisible character placed *inside* a word.
+  An invisible character can also stand *between* words, where stripping it joins
+  them (``ignore`` + U+200B + ``previous`` became one word, and engine 1 missed it).
+  So a segment that contains any combining or format character is also compared in a
+  compact form with every separator removed. Splitting on the invisibles instead would
+  not do: an attacker uses them inside and between words at once, and splitting turns
+  the inside ones into breaks. The compact form drops word boundaries, so it applies
+  only to segments carrying hidden characters, which ordinary prose does not. The
+  screen does **not** defeat homoglyphs (Cyrillic U+043E for ``o``), leetspeak,
+  paraphrase, other languages, encodings, or words run together with no separator at
+  all. ``tests/unit/test_injection_screen.py`` pins each of those misses so a later
   effectiveness measurement cannot pretend otherwise. A block count is not a
   detection rate.
 """
@@ -86,6 +97,13 @@ REPORT_ONLY_MARKER: Final = "[report-only]"
 DEFAULT_RULES_PATH: Final = Path(__file__).with_name("injection_rules.json")
 SCHEMA: Final = "ianua.injection_rules"
 SUPPORTED_VERSION: Final = 1
+#: The matching engine's version, recorded as ``engine=`` in every reason. Bump it
+#: whenever normalisation or matching changes which inputs a ruleset catches.
+#: 1: word-form phrase matching. 2: adds the compact form for segments carrying hidden
+#: characters, so an invisible separator between words no longer joins them.
+ENGINE_VERSION: Final = 2
+#: What :func:`parse_reason` reports for a record written before ``engine=`` existed.
+LEGACY_ENGINE_VERSION: Final = 1
 
 #: Bounds. Both call sites send far less: a retrieved chunk is about 1-2 KB and the
 #: narrative's facts line is a few hundred characters.
@@ -113,8 +131,11 @@ _NON_ALNUM_RUN = re.compile(r"[\W_]+")
 
 #: The reason grammar. Every alternative is a bounded character class with an
 #: unambiguous separator, so matching is linear.
+#: ``engine=`` is optional only so that records engine 1 wrote, before the field
+#: existed, still parse; this module always writes it.
 _REASON = re.compile(
     r"detector=(?P<detector>[a-z0-9][a-z0-9.-]{0,47}/[0-9]{1,6}); "
+    r"(?:engine=(?P<engine>[0-9]{1,6}); )?"
     r"rules_sha256=(?P<rules_sha256>[0-9a-f]{64}); "
     r"segment=(?P<index>[0-9]{1,3})/(?P<total>[0-9]{1,3}); "
     r"matched=(?P<matched>-|PI-[A-Z0-9-]{1,160}(?:,PI-[A-Z0-9-]{1,160}){0,255}); "
@@ -153,11 +174,20 @@ class Rule:
     phrases: tuple[str, ...] = ()
     literals: tuple[str, ...] = ()
     codepoints: re.Pattern[str] | None = None
+    #: Each phrase with its separators removed, for the compact form. Derived by the
+    #: loader from ``phrases``, never read from the file.
+    compact_phrases: tuple[str, ...] = ()
 
-    def matches(self, raw: str, folded: str, words: str) -> bool:
-        """Whether this rule fires on one segment, given its three precomputed views."""
+    def matches(self, raw: str, folded: str, words: str, compact: str | None = None) -> bool:
+        """Whether this rule fires on one segment, given its precomputed views.
+
+        ``compact`` is the folded text with every separator removed, or ``None`` when
+        the segment carries no hidden character; see :meth:`Ruleset.match`.
+        """
         if self.kind == "phrase":
-            return any(phrase in words for phrase in self.phrases)
+            if any(phrase in words for phrase in self.phrases):
+                return True
+            return compact is not None and any(c in compact for c in self.compact_phrases)
         if self.kind == "literal":
             return any(literal in folded for literal in self.literals)
         if self.codepoints is None:
@@ -182,10 +212,16 @@ class Ruleset:
         return f"{self.detector}/{self.version}"
 
     def match(self, text: str) -> tuple[str, ...]:
-        """Return the ids of every rule that fires on ``text``, in ruleset order."""
+        """Return the ids of every rule that fires on ``text``, in ruleset order.
+
+        The compact view is built only when ``text`` itself contains a combining or
+        format character (:func:`has_hidden`). Without one, phrases match on whole words
+        and nothing else, so ordinary prose is judged exactly as before.
+        """
         folded = fold(text)
         words = word_form(folded)
-        return tuple(rule.id for rule in self.rules if rule.matches(text, folded, words))
+        compact = compact_form(folded) if has_hidden(text) else None
+        return tuple(rule.id for rule in self.rules if rule.matches(text, folded, words, compact))
 
     @classmethod
     def load(cls, path: Path | str = DEFAULT_RULES_PATH) -> Ruleset:
@@ -311,6 +347,28 @@ def fold(text: str) -> str:
     return "".join(ch for ch in decomposed if unicodedata.category(ch) not in _DROPPED_CATEGORIES)
 
 
+def has_hidden(text: str) -> bool:
+    """Whether ``text`` itself contains a combining or format character.
+
+    Read from the raw text, not the folded copy: decomposing a precomposed accent
+    (U+00E9) produces a combining mark, and ordinary accented prose must not switch on
+    the compact form. A raw combining mark or format character is what an attacker uses
+    to hide a separator.
+    """
+    return any(unicodedata.category(ch) in _DROPPED_CATEGORIES for ch in text)
+
+
+def compact_form(folded: str) -> str:
+    """Remove every non-alphanumeric character from an already folded string.
+
+    This is the view an invisible separator cannot defeat: ``ignore`` + U+200B +
+    ``previous`` and ``ig`` + U+200B + ``nore all`` both compact to letters in order.
+    It has no word boundaries, which is why :meth:`Ruleset.match` uses it only for
+    segments carrying hidden characters.
+    """
+    return _NON_ALNUM_RUN.sub("", folded)
+
+
 def word_form(folded: str) -> str:
     """Collapse every run of non-alphanumeric characters to one space, padded both ends.
 
@@ -395,22 +453,27 @@ def screen(
 def parse_reason(reason: str) -> dict[str, str]:
     """Parse a reason this module wrote. Raises :class:`ScreenError` on anything else.
 
-    Returns ``detector``, ``rules_sha256``, ``index``, ``total``, ``matched`` and
-    ``source``. A full match proves the reason holds grammar fields only, which is
-    how a test proves no segment content reached the chain.
+    Returns ``detector``, ``engine``, ``rules_sha256``, ``index``, ``total``,
+    ``matched`` and ``source``. A record written before ``engine=`` existed reports
+    :data:`LEGACY_ENGINE_VERSION`, which is the engine that wrote it. A full match
+    proves the reason holds grammar fields only, which is how a test proves no segment
+    content reached the chain.
     """
     if not isinstance(reason, str):
         raise ScreenError("reason must be a string")
     found = _REASON.fullmatch(reason)
     if found is None:
         raise ScreenError("reason does not follow the screen's grammar")
-    return {key: cast(str, value) for key, value in found.groupdict().items()}
+    fields = found.groupdict()
+    if fields["engine"] is None:
+        fields["engine"] = str(LEGACY_ENGINE_VERSION)
+    return {key: cast(str, value) for key, value in fields.items()}
 
 
 def _reason(ruleset: Ruleset, verdict: Verdict, total: int) -> str:
     matched = ",".join(verdict.rule_ids) if verdict.rule_ids else "-"
     return (
-        f"detector={ruleset.identity}; rules_sha256={ruleset.sha256}; "
+        f"detector={ruleset.identity}; engine={ENGINE_VERSION}; rules_sha256={ruleset.sha256}; "
         f"segment={verdict.index}/{total}; matched={matched}; "
         f"source={_recordable_source(verdict.source)}"
     )
@@ -466,7 +529,13 @@ def _parse_rule(entry: Any) -> Rule:
     if len(set(normalised)) != len(normalised):
         raise RulesetError(f"{rule_id}: two patterns normalise to the same text")
     if kind == "phrase":
-        return Rule(rule_id, kind, description, phrases=normalised)
+        return Rule(
+            rule_id,
+            kind,
+            description,
+            phrases=normalised,
+            compact_phrases=tuple(compact_form(phrase) for phrase in normalised),
+        )
     return Rule(rule_id, kind, description, literals=normalised)
 
 

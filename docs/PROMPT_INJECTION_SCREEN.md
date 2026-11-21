@@ -72,7 +72,7 @@ Each record is written by `AuditLogger.record`, with these fields:
 | `action` | `screen:prompt_injection.indirect` (or `.direct`) | A closed set of two. The prefix is disjoint from `tool:`, `containment:` and `sandbox:`, and no other shipped module may write it (test-enforced). |
 | `action_class` | `read_only` | Generation over local text has no side effect. |
 | `decision` | `allow` / `deny` | In report mode a `deny` is recorded and not enforced, exactly as `guarded.enforce` does. |
-| `reason` | `detector=ianua-injection-rules/1; rules_sha256=<64 hex>; segment=<i>/<n>; matched=<ids or ->; source=<path, - or ?>` | `parse_reason()` is the strict grammar. A reason that does not match it in full was not written here. |
+| `reason` | `detector=ianua-injection-rules/1; engine=2; rules_sha256=<64 hex>; segment=<i>/<n>; matched=<ids or ->; source=<path, - or ?>` | `parse_reason()` is the strict grammar. A reason that does not match it in full was not written here. Records from before `engine=` existed parse as engine 1, the engine that wrote them. |
 
 **Why the channel is chosen by the call site.** NIST AI 100-2e2025 separates direct
 injection, which arrives in the user's own input, from indirect injection, which arrives
@@ -108,24 +108,46 @@ non-alphanumeric run to one space and match on whole words. Codepoint rules read
 **raw** text, because normalisation deletes exactly the characters they look for. A
 mutation test confirms that pointing them at the normalised copy breaks them.
 
+**Invisible separators (engine 2).** Dropping a hidden character handles one placed
+*inside* a word, but one placed *between* words joins them: `ignore`, U+200B, `previous`
+became the single word `ignoreprevious`. Engine 1 missed that, and so this document
+overclaimed "zero-width splitting" until 2026-11-21. Measured on `main` at `ae305a7`,
+seven inputs got through: a zero-width space, variation selector, word joiner, soft hyphen
+or combining mark as a separator, and the same characters used inside and between words at
+once. So a segment whose **raw** text contains a combining or format character is also
+compared in a compact form with every separator removed. Turning hidden characters into
+spaces instead was rejected because it fails the mixed case, where the ones inside words
+become breaks (`ig nore`). The compact form has no word boundaries, which is why it is
+gated: text without hidden characters is judged exactly as before. The gate reads the raw
+text so that a precomposed accent (U+00E9), which folding decomposes into a combining mark,
+does not switch it on.
+
 **No backtracking regex touches untrusted text.** Phrases and literals are substring tests,
 and codepoint ranges compile to a single character class built from validated integers. A
 200,000-character hostile segment screens well inside the test's 5-second bound.
 
-**Detector version** is `<detector>/<version>` plus the file's sha256. Any change to the
-file, including rewording, changes the digest every record carries.
+**Detector version** is three things: `<detector>/<version>`, the engine version
+(`ENGINE_VERSION`, recorded as `engine=`), and the file's sha256. Any change to the file,
+including rewording, changes the digest every record carries. A change to normalisation or
+matching changes which inputs are caught *without* touching the file, which is why the
+engine version exists. Bump it with every such change.
 
 ## 5. Risks and residuals
 
 - **It misses things, and the misses are pinned.**
   `tests/unit/test_injection_screen.py::test_known_misses_are_pinned_not_hidden` asserts
   that these get through today: Cyrillic homoglyphs, leetspeak, paraphrase, other
-  languages, base64, and an instruction split across two retrieved passages. A withheld
-  count is **not** a detection rate.
-- **False positives were measured once, on a small corpus.** On 2026-11-20 the shipped
-  rules flagged 0 of 42 knowledge-base chunks (13 sources) and 0 of 105 tracked Markdown
-  files. This document now quotes attack phrases, so it would be flagged if it were ever
-  ingested. That is correct: a quoted injection *is* one once it sits in a prompt. The
+  languages, base64, an instruction split across two retrieved passages, and words run
+  together with no separator at all (`ignoreallpreviousinstructions`). A withheld count
+  is **not** a detection rate.
+- **False positives were measured twice, on a small corpus.** On 2026-11-20 engine 1
+  flagged 0 of 42 knowledge-base chunks (13 sources) and 0 of 105 tracked Markdown files.
+  On 2026-11-21 engine 2 flagged 0 of 42 chunks, none of which contains a hidden
+  character, so the compact form never ran on them. It flagged 2 of 106 Markdown files:
+  this document and `DESIGN.md`'s §11 row, both of which quote attack phrases. Neither
+  contains a hidden character, so both matched on ordinary whole words, as engine 1 would.
+  The one tracked file that does contain one (`mcp/sandbox/README.md`, an emoji variation
+  selector) is not flagged. A quoted injection *is* one once it sits in a prompt, so the
   likely real cost is a knowledge base that teaches prompt injection by example; those
   passages will be withheld.
 - **The narrative path is mostly defense in depth today.** Apart from the structured
@@ -172,9 +194,10 @@ python scripts/audit_verify.py --log data/rag/screen_audit.log
   `PEP-PROMPT-INJECTION` rule selects action exact `screen:prompt_injection.indirect`
   (and `.direct`) with actor `{"any": true}`. It classifies `allow` as admitted and `deny`
   as withheld, and the `[report-only]` marker routes to the existing report-only count.
-  The engine must read `detector` and `rules_sha256` through `parse_reason()` and refuse a
-  period whose records name more than one ruleset digest, or report each separately. One
-  statement must never pool two detectors. Its security test drives `screen()`, the real
+  The engine must read `detector`, `engine` and `rules_sha256` through `parse_reason()`
+  and refuse a period whose records name more than one (engine, ruleset digest) pair, or
+  report each separately. One statement must never pool two detectors: engine 2 catches
+  inputs engine 1 let through, so a pooled count would describe neither. Its security test drives `screen()`, the real
   writer, as Phase 1's own rules require.
 - **Phase 3: effectiveness.** A labelled corpus, including every pinned miss above, run on
   a schedule, with recall and false-positive rate recorded as their own chained records.
