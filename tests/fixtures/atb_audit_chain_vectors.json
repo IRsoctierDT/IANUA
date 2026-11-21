@@ -1,0 +1,555 @@
+{
+  "contract": {
+    "recordFormat": 1,
+    "surface": 4
+  },
+  "envelope": [
+    "at",
+    "decision_id",
+    "payload",
+    "prev_hash",
+    "record_hash"
+  ],
+  "flags": {
+    "AT_ABSENT": "Written with no clock: `at` is absent and not hashed.",
+    "AT_PRESENT": "Written with a clock: `at` is present and hashed (contract Finding 1).",
+    "KNOWN_LIMIT": "A forgery an active-segment reader cannot detect; see the comment.",
+    "NON_ASCII": "A payload holds non-ASCII text, escaped by ATB's ensure_ascii encoder.",
+    "REHASHED": "Hashes recomputed with atb.audit.digest, modelling a keyless forger.",
+    "ROTATED": "The file is an active segment opened by a chain_checkpoint."
+  },
+  "producer": {
+    "generator": "tests/security/audit_chain_vectors.py",
+    "repository": "IRsoctierDT/agent-trust-broker",
+    "writer": "atb.persistence.JsonlAuditStore"
+  },
+  "reasons": {
+    "at_not_string": "A record carries `at` whose value is not a string (null included).",
+    "checkpoint_anchor": "A leading chain_checkpoint's prev_hash is malformed or genesis.",
+    "checkpoint_position": "A chain_checkpoint appears anywhere but the first record.",
+    "checkpoint_shape": "A leading chain_checkpoint's segment fields or carried lists are invalid.",
+    "duplicate_key": "A JSON object repeats a member name.",
+    "hash_mismatch": "A record's record_hash does not recompute.",
+    "malformed": "A line is not a JSON object, or lacks decision_id/payload.",
+    "prev_mismatch": "A record's prev_hash is not the previous record's record_hash.",
+    "sealed_segment": "The file holds a chain_rotated seal: a rotation in progress, or an archive.",
+    "unknown_key": "A record carries an envelope key outside the v1 set."
+  },
+  "schema": "evidence-contract/surface-4/audit-chain-vectors",
+  "tests": [
+    {
+      "comment": "An empty file: a healthy, empty queue.",
+      "expected": {
+        "pending": [],
+        "records": 0,
+        "segment": 1,
+        "since": null
+      },
+      "flags": [],
+      "lines": [],
+      "name": "empty",
+      "result": "valid",
+      "tcId": 1
+    },
+    {
+      "comment": "Written with no clock. Hashes in the three-key form.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000002"
+        ],
+        "records": 7,
+        "segment": 1,
+        "since": null
+      },
+      "flags": [
+        "AT_ABSENT",
+        "NON_ASCII"
+      ],
+      "lines": [
+        "{\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\"}",
+        "{\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\",\"record_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\"}",
+        "{\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\",\"record_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\"}",
+        "{\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\",\"record_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\"}",
+        "{\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\",\"record_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\"}",
+        "{\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\",\"record_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\"}",
+        "{\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\",\"record_hash\":\"sha256:610f1d4bb2f2998311482fca4a07f4702e05c266456029eb2a2435a5b62f3798\"}"
+      ],
+      "name": "clockless",
+      "result": "valid",
+      "tcId": 2
+    },
+    {
+      "comment": "Written with a clock. `at` participates in every record hash.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000002"
+        ],
+        "records": 7,
+        "segment": 1,
+        "since": null
+      },
+      "flags": [
+        "AT_PRESENT",
+        "NON_ASCII"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "clocked",
+      "result": "valid",
+      "tcId": 3
+    },
+    {
+      "comment": "The active segment immediately after rotation 1: one checkpoint carrying one pending escalation and one unconsumed approval.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000002"
+        ],
+        "records": 1,
+        "segment": 2,
+        "since": "ATB-DEC-000010"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:00.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":1,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":2,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:4e76156755a2976fc97f2ff4295a28ca8e63fbfff8b9c2658e47b94413099c05\",\"record_hash\":\"sha256:9fca6ea0776308222410434eed6921391d654572412874ce51a7efd292734768\"}"
+      ],
+      "name": "rotated_checkpoint_only",
+      "result": "valid",
+      "tcId": 4
+    },
+    {
+      "comment": "Segment 2 after a carried escalation is resolved, a carried approval is consumed, and a new escalation is submitted.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000014"
+        ],
+        "records": 5,
+        "segment": 2,
+        "since": "ATB-DEC-000010"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:00.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":1,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":2,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:4e76156755a2976fc97f2ff4295a28ca8e63fbfff8b9c2658e47b94413099c05\",\"record_hash\":\"sha256:9fca6ea0776308222410434eed6921391d654572412874ce51a7efd292734768\"}",
+        "{\"at\":\"2026-01-01T00:00:02.750Z\",\"decision_id\":\"ATB-DEC-000012\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:9fca6ea0776308222410434eed6921391d654572412874ce51a7efd292734768\",\"record_hash\":\"sha256:7c6f4e54743383591041e3eda4266db54450418bd6eed42ad62a574e33c4f2f6\"}",
+        "{\"at\":\"2026-01-01T00:00:03.000Z\",\"decision_id\":\"ATB-DEC-000013\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:7c6f4e54743383591041e3eda4266db54450418bd6eed42ad62a574e33c4f2f6\",\"record_hash\":\"sha256:d9dfd4d359952910fa137a0765f2f065db8aa87ca90b474dfe5488215c101649\"}",
+        "{\"at\":\"2026-01-01T00:00:03.250Z\",\"decision_id\":\"ATB-DEC-000014\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://d.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:d9dfd4d359952910fa137a0765f2f065db8aa87ca90b474dfe5488215c101649\",\"record_hash\":\"sha256:4e22ce3edf15bdb855f7d7de6db56f25681f6f43230c363cd68b70399d1b03a5\"}",
+        "{\"at\":\"2026-01-01T00:00:03.500Z\",\"decision_id\":\"ATB-DEC-000015\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:4e22ce3edf15bdb855f7d7de6db56f25681f6f43230c363cd68b70399d1b03a5\",\"record_hash\":\"sha256:09833cefd05845cea64cbfbb56ba799a70e9ebd22d2d5074cfa2cb66dcc0f106\"}"
+      ],
+      "name": "rotated",
+      "result": "valid",
+      "tcId": 5
+    },
+    {
+      "comment": "Segment 3: decision numbering continues across two rotations.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000014",
+          "ATB-DEC-000018"
+        ],
+        "records": 3,
+        "segment": 3,
+        "since": "ATB-DEC-000016"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:04.000Z\",\"decision_id\":\"ATB-DEC-000017\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:02.750Z\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:03.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":2,\"prev_segment_digest\":\"sha256:9e3df04a10586e3a72e55a155af478478b88cd63ded6f0171f57a798084f4c37\",\"prev_segment_last_decision\":\"ATB-DEC-000016\",\"prev_segment_records\":6,\"segment\":3,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:b63fb032d5b7d0d3f39b2a7946632c3d63ff51a3856ea66f0d17e3eafd17037f\",\"record_hash\":\"sha256:17fffb6ab6df6cd5c5790a1c4bb0ef611db04ce761ec2f4030b8bb8bae6a8905\"}",
+        "{\"at\":\"2026-01-01T00:00:04.250Z\",\"decision_id\":\"ATB-DEC-000018\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://e.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:17fffb6ab6df6cd5c5790a1c4bb0ef611db04ce761ec2f4030b8bb8bae6a8905\",\"record_hash\":\"sha256:1553fa9af4499a3ec4ffc9ada498d40f8156a609f39965f010d6d7442e53aafe\"}",
+        "{\"at\":\"2026-01-01T00:00:04.500Z\",\"decision_id\":\"ATB-DEC-000019\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000018\",\"resource\":\"host:https://e.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:1553fa9af4499a3ec4ffc9ada498d40f8156a609f39965f010d6d7442e53aafe\",\"record_hash\":\"sha256:3e3c5c730f487168047c49fa0e5432074dffbca4eafe5ead4d7612c83f262917\"}"
+      ],
+      "name": "rotated_twice",
+      "result": "valid",
+      "tcId": 6
+    },
+    {
+      "comment": "The clocked chain with its last record (an approval consumption) removed. No reader can detect this without an anchor recorded outside the file.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000002"
+        ],
+        "records": 6,
+        "segment": 1,
+        "since": null
+      },
+      "flags": [
+        "AT_PRESENT",
+        "NON_ASCII",
+        "KNOWN_LIMIT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}"
+      ],
+      "name": "truncated_tail",
+      "result": "valid",
+      "tcId": 7
+    },
+    {
+      "comment": "Segment 3 with one pending escalation deleted from its checkpoint and the file re-hashed. An active-segment reader cannot detect it, and ATB's own deep verify does not either (agent-trust-broker#35). Only an anchor recorded at rotation catches it.",
+      "expected": {
+        "pending": [
+          "ATB-DEC-000018"
+        ],
+        "records": 3,
+        "segment": 3,
+        "since": "ATB-DEC-000016"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED",
+        "REHASHED",
+        "KNOWN_LIMIT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:04.000Z\",\"decision_id\":\"ATB-DEC-000017\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:02.750Z\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[],\"prev_segment\":2,\"prev_segment_digest\":\"sha256:9e3df04a10586e3a72e55a155af478478b88cd63ded6f0171f57a798084f4c37\",\"prev_segment_last_decision\":\"ATB-DEC-000016\",\"prev_segment_records\":6,\"segment\":3,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:b63fb032d5b7d0d3f39b2a7946632c3d63ff51a3856ea66f0d17e3eafd17037f\",\"record_hash\":\"sha256:a8631a1629d81890877ee2a8a1ceef95eec48c1677670cd1f6b459b6b2ccde41\"}",
+        "{\"at\":\"2026-01-01T00:00:04.250Z\",\"decision_id\":\"ATB-DEC-000018\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://e.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:a8631a1629d81890877ee2a8a1ceef95eec48c1677670cd1f6b459b6b2ccde41\",\"record_hash\":\"sha256:85ec734dca47654c9ca32eeb27ee723d611c0d6b46cc199456862a2185c2fc03\"}",
+        "{\"at\":\"2026-01-01T00:00:04.500Z\",\"decision_id\":\"ATB-DEC-000019\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000018\",\"resource\":\"host:https://e.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:85ec734dca47654c9ca32eeb27ee723d611c0d6b46cc199456862a2185c2fc03\",\"record_hash\":\"sha256:a65efdc963f50f07a03a92c9a3ae0dd6757e0071653ffbdfb2365a739a2be1b1\"}"
+      ],
+      "name": "forged_checkpoint_dropped_pending",
+      "result": "valid",
+      "tcId": 8
+    },
+    {
+      "comment": "The pending escalation's resource is edited.",
+      "expected": {
+        "reason": "hash_mismatch"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:other\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "tamper_payload",
+      "result": "invalid",
+      "tcId": 9
+    },
+    {
+      "comment": "`at` is removed from a clocked record.",
+      "expected": {
+        "reason": "hash_mismatch"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "tamper_drop_at",
+      "result": "invalid",
+      "tcId": 10
+    },
+    {
+      "comment": "`at` is added to a record written without one.",
+      "expected": {
+        "reason": "hash_mismatch"
+      },
+      "flags": [
+        "AT_ABSENT"
+      ],
+      "lines": [
+        "{\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\"}",
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\",\"record_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\"}",
+        "{\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\",\"record_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\"}",
+        "{\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\",\"record_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\"}",
+        "{\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\",\"record_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\"}",
+        "{\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\",\"record_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\"}",
+        "{\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\",\"record_hash\":\"sha256:610f1d4bb2f2998311482fca4a07f4702e05c266456029eb2a2435a5b62f3798\"}"
+      ],
+      "name": "tamper_add_at",
+      "result": "invalid",
+      "tcId": 11
+    },
+    {
+      "comment": "`at: null` is added to a record written without one. A reader that maps null to absent would accept an unhashed field.",
+      "expected": {
+        "reason": "at_not_string"
+      },
+      "flags": [
+        "AT_ABSENT"
+      ],
+      "lines": [
+        "{\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\"}",
+        "{\"at\":null,\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\",\"record_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\"}",
+        "{\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\",\"record_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\"}",
+        "{\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\",\"record_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\"}",
+        "{\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\",\"record_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\"}",
+        "{\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\",\"record_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\"}",
+        "{\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\",\"record_hash\":\"sha256:610f1d4bb2f2998311482fca4a07f4702e05c266456029eb2a2435a5b62f3798\"}"
+      ],
+      "name": "at_null",
+      "result": "invalid",
+      "tcId": 12
+    },
+    {
+      "comment": "`at` is a number.",
+      "expected": {
+        "reason": "at_not_string"
+      },
+      "flags": [
+        "AT_ABSENT"
+      ],
+      "lines": [
+        "{\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\"}",
+        "{\"at\":0,\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:6540d3b4240e096defe628ca88f56c14b615e905d448ffc253566761ff6cd95e\",\"record_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\"}",
+        "{\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:a2fb35fe866942e5f6fd9a9c6c29b859b84328a8fabc477e3168e3014f55ae93\",\"record_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\"}",
+        "{\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:780d8ab4eb15a5851258a6aa084b0b85fe650ca3bd86e974739db05a9cd101af\",\"record_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\"}",
+        "{\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:cddb6601be22a5af7c39dd83c6c7e090ca94db0de949445b09acbc882a890eb4\",\"record_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\"}",
+        "{\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:ee7da1426925bbf9ce326a201f02eaa02373e6ab2847d522be154a4b34b34112\",\"record_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\"}",
+        "{\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:95b619419f3c0c71cec555094adcc0335e6fa7d959f21ec0f4eb5ac5c2a04e56\",\"record_hash\":\"sha256:610f1d4bb2f2998311482fca4a07f4702e05c266456029eb2a2435a5b62f3798\"}"
+      ],
+      "name": "at_not_string",
+      "result": "invalid",
+      "tcId": 13
+    },
+    {
+      "comment": "Two adjacent records are swapped.",
+      "expected": {
+        "reason": "prev_mismatch"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "reordered",
+      "result": "invalid",
+      "tcId": 14
+    },
+    {
+      "comment": "An interior record is deleted.",
+      "expected": {
+        "reason": "prev_mismatch"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "deleted_interior",
+      "result": "invalid",
+      "tcId": 15
+    },
+    {
+      "comment": "A decoy `payload` member precedes the real one. Python keeps the last, so the hash verifies; a reader keeping the first would see a forged resolution.",
+      "expected": {
+        "reason": "duplicate_key"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"payload\":{\"approved\":true,\"approver\":\"decoy\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "duplicate_key",
+      "result": "invalid",
+      "tcId": 16
+    },
+    {
+      "comment": "An unhashed envelope key is added. Contract v1 closes the envelope.",
+      "expected": {
+        "reason": "unknown_key"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"note\":\"unhashed\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}"
+      ],
+      "name": "unknown_envelope_key",
+      "result": "invalid",
+      "tcId": 17
+    },
+    {
+      "comment": "The last line is cut mid-record, as a crash mid-append leaves it.",
+      "expected": {
+        "reason": "malformed"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4e"
+      ],
+      "name": "torn_tail",
+      "result": "invalid",
+      "tcId": 18
+    },
+    {
+      "comment": "Segment 2's records are spliced after the clocked chain and re-hashed, putting a checkpoint mid-file where it would reset the queue.",
+      "expected": {
+        "reason": "checkpoint_position"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "REHASHED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"approved \\u2014 caf\\u00e9 review \\ud83d\\udd12\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:4a4ef80957e72a0d9ecebb6881f5269a46ee6ac56847c4c74179d29c21cba1ef\",\"record_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\"}",
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:00.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":1,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":2,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:37196bad753644ef0e68e0fa6e25adb4f0269ec643fee21ad1574eb7d13b4ecd\",\"record_hash\":\"sha256:dd99bab1d4e92c139e4bbaf32f7fef95fa8fb403a0cbc43873c7b5758da9a120\"}",
+        "{\"at\":\"2026-01-01T00:00:02.750Z\",\"decision_id\":\"ATB-DEC-000012\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:dd99bab1d4e92c139e4bbaf32f7fef95fa8fb403a0cbc43873c7b5758da9a120\",\"record_hash\":\"sha256:5a5b46e7f24ab16ed3a0aebe48f5736cd3ef05767f8d16cd1589c22b914214b7\"}",
+        "{\"at\":\"2026-01-01T00:00:03.000Z\",\"decision_id\":\"ATB-DEC-000013\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:5a5b46e7f24ab16ed3a0aebe48f5736cd3ef05767f8d16cd1589c22b914214b7\",\"record_hash\":\"sha256:5119ebc0578a7f932966da74337d248765b38c2e1fbedc359d3fa97892c958ab\"}",
+        "{\"at\":\"2026-01-01T00:00:03.250Z\",\"decision_id\":\"ATB-DEC-000014\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://d.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:5119ebc0578a7f932966da74337d248765b38c2e1fbedc359d3fa97892c958ab\",\"record_hash\":\"sha256:1fcd5f25f5e0a35a9f72e22a1704fc175f94194289d9c1bed31979661d58ebf0\"}",
+        "{\"at\":\"2026-01-01T00:00:03.500Z\",\"decision_id\":\"ATB-DEC-000015\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:1fcd5f25f5e0a35a9f72e22a1704fc175f94194289d9c1bed31979661d58ebf0\",\"record_hash\":\"sha256:23cd6c7e37c59700a11678f7690b914b798decc38252b4bbf5679f3ac6fedf9b\"}"
+      ],
+      "name": "checkpoint_not_first",
+      "result": "invalid",
+      "tcId": 19
+    },
+    {
+      "comment": "Segment 2 re-anchored at genesis and re-hashed.",
+      "expected": {
+        "reason": "checkpoint_anchor"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED",
+        "REHASHED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:00.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":1,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":2,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:24eb0de2fb8b5e9fdddae13c4e7187a1a67d388ef9fffe5e4425bb30672ea33c\"}",
+        "{\"at\":\"2026-01-01T00:00:02.750Z\",\"decision_id\":\"ATB-DEC-000012\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:24eb0de2fb8b5e9fdddae13c4e7187a1a67d388ef9fffe5e4425bb30672ea33c\",\"record_hash\":\"sha256:31e24d5df0e3071af35a0197ecec931415dee6dc1789533dbd690d4d58cf170c\"}",
+        "{\"at\":\"2026-01-01T00:00:03.000Z\",\"decision_id\":\"ATB-DEC-000013\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:31e24d5df0e3071af35a0197ecec931415dee6dc1789533dbd690d4d58cf170c\",\"record_hash\":\"sha256:af2ed46d43778d18ad0666a152f9058843eb5a9082db9ac792fbc95f82a1235d\"}",
+        "{\"at\":\"2026-01-01T00:00:03.250Z\",\"decision_id\":\"ATB-DEC-000014\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://d.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:af2ed46d43778d18ad0666a152f9058843eb5a9082db9ac792fbc95f82a1235d\",\"record_hash\":\"sha256:029030cc211200c50bfb1ca35a38ad513319648151c760b5f6341b8ca674bc02\"}",
+        "{\"at\":\"2026-01-01T00:00:03.500Z\",\"decision_id\":\"ATB-DEC-000015\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:029030cc211200c50bfb1ca35a38ad513319648151c760b5f6341b8ca674bc02\",\"record_hash\":\"sha256:78edfb8545859ffd26e85076e39a906b5865c7deb419ed1629ad79b5b66fe6b3\"}"
+      ],
+      "name": "checkpoint_genesis_anchor",
+      "result": "invalid",
+      "tcId": 20
+    },
+    {
+      "comment": "Segment 2's checkpoint claims to open segment 1, re-hashed.",
+      "expected": {
+        "reason": "checkpoint_shape"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED",
+        "REHASHED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":[{\"action\":\"net:egress\",\"at\":\"2026-01-01T00:00:00.500Z\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"prev_segment\":0,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":1,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:4e76156755a2976fc97f2ff4295a28ca8e63fbfff8b9c2658e47b94413099c05\",\"record_hash\":\"sha256:28cb9b7ad0bad0a041dea6442d103c27b9a500dbd2fb2e8ae072424e185dbfa4\"}",
+        "{\"at\":\"2026-01-01T00:00:02.750Z\",\"decision_id\":\"ATB-DEC-000012\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:28cb9b7ad0bad0a041dea6442d103c27b9a500dbd2fb2e8ae072424e185dbfa4\",\"record_hash\":\"sha256:e28fa4d99f469911ab737e920cc1bd23b9df6b750ec7e3379b725a9ec053d4a6\"}",
+        "{\"at\":\"2026-01-01T00:00:03.000Z\",\"decision_id\":\"ATB-DEC-000013\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:e28fa4d99f469911ab737e920cc1bd23b9df6b750ec7e3379b725a9ec053d4a6\",\"record_hash\":\"sha256:42f193028c877039f270c52a041027c4db697323c54b785c48c8349c80e2d249\"}",
+        "{\"at\":\"2026-01-01T00:00:03.250Z\",\"decision_id\":\"ATB-DEC-000014\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://d.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:42f193028c877039f270c52a041027c4db697323c54b785c48c8349c80e2d249\",\"record_hash\":\"sha256:f593f0d40f3d1d625ff63a696fbedc1475df6183da1ac252217d5192da1c44ad\"}",
+        "{\"at\":\"2026-01-01T00:00:03.500Z\",\"decision_id\":\"ATB-DEC-000015\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:f593f0d40f3d1d625ff63a696fbedc1475df6183da1ac252217d5192da1c44ad\",\"record_hash\":\"sha256:3f7f67a0787e3e2f6e2176b2ec00dbee0ea0c9a34220d485587454c4b0f3a3a7\"}"
+      ],
+      "name": "checkpoint_segment_one",
+      "result": "invalid",
+      "tcId": 21
+    },
+    {
+      "comment": "Segment 2's checkpoint carries `pending` as an object, re-hashed.",
+      "expected": {
+        "reason": "checkpoint_shape"
+      },
+      "flags": [
+        "AT_PRESENT",
+        "ROTATED",
+        "REHASHED"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:02.500Z\",\"decision_id\":\"ATB-DEC-000011\",\"payload\":{\"approvals\":[{\"action\":\"net:egress\",\"approver\":\"lab-approver\",\"at\":\"2026-01-01T00:00:01.250Z\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\"}],\"detached\":[],\"pending\":{},\"prev_segment\":1,\"prev_segment_digest\":\"sha256:2557f293bb620b64da058095ed5719696a5f878de4d8deb6c5057e3b86adcd0c\",\"prev_segment_last_decision\":\"ATB-DEC-000010\",\"prev_segment_records\":10,\"segment\":2,\"type\":\"chain_checkpoint\"},\"prev_hash\":\"sha256:4e76156755a2976fc97f2ff4295a28ca8e63fbfff8b9c2658e47b94413099c05\",\"record_hash\":\"sha256:3d5a3b857af96abfb63f00ee62e052f7cdf4acd5a7c2d14851a0a33d2a792c5e\"}",
+        "{\"at\":\"2026-01-01T00:00:02.750Z\",\"decision_id\":\"ATB-DEC-000012\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000002\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:3d5a3b857af96abfb63f00ee62e052f7cdf4acd5a7c2d14851a0a33d2a792c5e\",\"record_hash\":\"sha256:625b7a215f0727e90f02e310a1d08889b8f3dfdd3e47647f8163b7be6b672a6d\"}",
+        "{\"at\":\"2026-01-01T00:00:03.000Z\",\"decision_id\":\"ATB-DEC-000013\",\"payload\":{\"ref\":\"ATB-DEC-000004\",\"type\":\"approval_consumed\"},\"prev_hash\":\"sha256:625b7a215f0727e90f02e310a1d08889b8f3dfdd3e47647f8163b7be6b672a6d\",\"record_hash\":\"sha256:f03907d453ac254322c75aa9c257e917b5a353b60afd269e16496a6a67234760\"}",
+        "{\"at\":\"2026-01-01T00:00:03.250Z\",\"decision_id\":\"ATB-DEC-000014\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://d.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:f03907d453ac254322c75aa9c257e917b5a353b60afd269e16496a6a67234760\",\"record_hash\":\"sha256:39ee2ea5acbe272aedc5ce4a9dbd7af31c11a02c6a74b8da9b1ea03a6605b4f7\"}",
+        "{\"at\":\"2026-01-01T00:00:03.500Z\",\"decision_id\":\"ATB-DEC-000015\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000014\",\"resource\":\"host:https://d.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:39ee2ea5acbe272aedc5ce4a9dbd7af31c11a02c6a74b8da9b1ea03a6605b4f7\",\"record_hash\":\"sha256:32a089ac03c8aee7e36e7475a2ea32d5d08921fa08fe080d155990e1daf8350b\"}"
+      ],
+      "name": "checkpoint_pending_not_list",
+      "result": "invalid",
+      "tcId": 22
+    },
+    {
+      "comment": "Archived segment 1, which ends in its chain_rotated seal. A reader of the active file meets this mid-rotation, or when pointed at an archive.",
+      "expected": {
+        "reason": "sealed_segment"
+      },
+      "flags": [
+        "AT_PRESENT"
+      ],
+      "lines": [
+        "{\"at\":\"2026-01-01T00:00:00.000Z\",\"decision_id\":\"ATB-DEC-000001\",\"payload\":{\"action\":\"tool:log.read\",\"context\":{},\"effect\":\"allow\",\"reason\":\"least_privilege_grant\",\"resource\":\"logs/lab/auth.jsonl\",\"security_event\":false,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"record_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\"}",
+        "{\"at\":\"2026-01-01T00:00:00.250Z\",\"decision_id\":\"ATB-DEC-000002\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://a.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:429d2deec67a770fd3697a7f655fbada958953db62dc5f4c46c20e39673686da\",\"record_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\"}",
+        "{\"at\":\"2026-01-01T00:00:00.500Z\",\"decision_id\":\"ATB-DEC-000003\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000002\",\"resource\":\"host:https://a.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:bf1a0602b69a07baf16e64ca9bde17cbac08a55c9c2cbbc248b206beb190b053\",\"record_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\"}",
+        "{\"at\":\"2026-01-01T00:00:00.750Z\",\"decision_id\":\"ATB-DEC-000004\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://b.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:2eee7083dad6a1fb397d54065a11a479fc96c42124d40b1f0d135936bb3a3f4c\",\"record_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\"}",
+        "{\"at\":\"2026-01-01T00:00:01.000Z\",\"decision_id\":\"ATB-DEC-000005\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000004\",\"resource\":\"host:https://b.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:e0b4881629f91ed9ea4a194e7bb38b128102b66db4a04ec4fa2e8591dcfe2283\",\"record_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.250Z\",\"decision_id\":\"ATB-DEC-000006\",\"payload\":{\"approved\":true,\"approver\":\"lab-approver\",\"reason\":\"reviewed feed\",\"ref\":\"ATB-DEC-000004\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:7329b1a647dbf790f8c980b65e139e64be5743cd0177955c6c440a021f2e028c\",\"record_hash\":\"sha256:dcbb66f93e2cc9fa01c608ed8d12cc3c73c7adb50370a4f3ff59a8c71196e91c\"}",
+        "{\"at\":\"2026-01-01T00:00:01.500Z\",\"decision_id\":\"ATB-DEC-000007\",\"payload\":{\"action\":\"net:egress\",\"context\":{},\"effect\":\"escalate\",\"reason\":\"human_approval_required_scope_not_granted\",\"resource\":\"host:https://c.example:443/feed\",\"security_event\":true,\"subject\":\"agent:soc-analyst\"},\"prev_hash\":\"sha256:dcbb66f93e2cc9fa01c608ed8d12cc3c73c7adb50370a4f3ff59a8c71196e91c\",\"record_hash\":\"sha256:f756e32a97e4f89da5a7e9c266da3b675f4ac393ecc1b1e5fa068c0093ea8053\"}",
+        "{\"at\":\"2026-01-01T00:00:01.750Z\",\"decision_id\":\"ATB-DEC-000008\",\"payload\":{\"action\":\"net:egress\",\"reason\":\"human_approval_required_scope_not_granted\",\"ref\":\"ATB-DEC-000007\",\"resource\":\"host:https://c.example:443/feed\",\"subject\":\"agent:soc-analyst\",\"type\":\"escalation_submitted\"},\"prev_hash\":\"sha256:f756e32a97e4f89da5a7e9c266da3b675f4ac393ecc1b1e5fa068c0093ea8053\",\"record_hash\":\"sha256:62cb431cdca8a6a72628c652b7a306fea2ea7158774a245978272952dc654303\"}",
+        "{\"at\":\"2026-01-01T00:00:02.000Z\",\"decision_id\":\"ATB-DEC-000009\",\"payload\":{\"approved\":false,\"approver\":\"lab-approver\",\"reason\":\"out of scope\",\"ref\":\"ATB-DEC-000007\",\"type\":\"escalation_resolved\"},\"prev_hash\":\"sha256:62cb431cdca8a6a72628c652b7a306fea2ea7158774a245978272952dc654303\",\"record_hash\":\"sha256:b054e4441fb1990c521da32651dc88f797576db24827d5a45eecd3e9bfe149c6\"}",
+        "{\"at\":\"2026-01-01T00:00:02.250Z\",\"decision_id\":\"ATB-DEC-000010\",\"payload\":{\"approvals\":1,\"detached\":0,\"next_segment\":2,\"pending\":1,\"records\":10,\"segment\":1,\"type\":\"chain_rotated\"},\"prev_hash\":\"sha256:b054e4441fb1990c521da32651dc88f797576db24827d5a45eecd3e9bfe149c6\",\"record_hash\":\"sha256:4e76156755a2976fc97f2ff4295a28ca8e63fbfff8b9c2658e47b94413099c05\"}"
+      ],
+      "name": "sealed_segment",
+      "result": "invalid",
+      "tcId": 23
+    }
+  ],
+  "vectorsVersion": 1
+}
