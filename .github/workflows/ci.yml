@@ -474,13 +474,19 @@ jobs:
         # `${{ }}` interpolation in `run:` — a branch name is attacker-chosen
         # on a fork PR. The gate validates it again against a character
         # allow-list before it reaches git.
+        #
+        # `origin/${BASE_REF}` comes from this job's checkout: `fetch-depth: 0`
+        # fetches `+refs/heads/*:refs/remotes/origin/*` while the checkout
+        # still holds the token. This step used to run its own `git fetch` of
+        # the base. That fetch ran after `persist-credentials: false` had
+        # removed the token, so it only worked while the repository was
+        # public. Once the repository went private it failed every pull
+        # request ("could not read Username"). If the ref is ever missing,
+        # the gate fails closed (exit 2, "git merge-base failed").
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags origin \
-            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          python scripts/check_append_only_logs.py --base "origin/${BASE_REF}"
+        run: python scripts/check_append_only_logs.py --base "origin/${BASE_REF}"
 
   build:
     name: Build package

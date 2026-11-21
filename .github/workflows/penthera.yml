@@ -95,6 +95,9 @@
 # `src/cli/detect.js` and its own `tests/deps-python.test.js` — fetches from no
 # package registry, and makes network calls only to GitHub: the single-commit
 # `git fetch` of the pull request base, the PR comment, and the SARIF upload.
+# That fetch carries no credential, so on this private repository it is
+# refused and logged as a warning. The diff reads the base from the checkout's
+# full history instead (`fetch-depth: 0` on the `deps` job).
 #
 # `agents` audits the surface §5 cares about most in this repository —
 # `CLAUDE.md`, `AGENTS.md`, `mcp/`, `agents/` — but it parses YAML frontmatter,
@@ -163,6 +166,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          # Full history, so the pull request's base commit is already local
+          # when the diff reads the base lockfile. The action's own
+          # single-commit `git fetch` of the base runs after checkout has
+          # removed the token. That fetch is anonymous, and since the
+          # repository went private it is refused ("could not read Username").
+          # It falls back to a warning, and the diff then finds the base here.
+          # Persisting the token instead would also fix it, but it would hand
+          # the token to the third-party action, so it is not the fix.
+          fetch-depth: 0
       # The action refuses to run below Node 22 and tells you to add this step.
       # Pinned rather than inherited from the runner image, so a base-image
       # bump cannot quietly change which Node the scan ran on.

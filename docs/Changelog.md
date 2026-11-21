@@ -131,6 +131,12 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **CI needed a credential it had already discarded, once the repository went private.** The append-only-log
+  step in `ci.yml` and Penthera's `deps` diff each fetched the base branch after checkout had removed the token, so
+  both failed every pull request with "could not read Username". Both now take the base from the checkout:
+  the status-page job's existing `fetch-depth: 0` (its redundant `git fetch` is removed), and `fetch-depth: 0` on
+  Penthera's `deps` checkout. The token is still never persisted for the third-party action. A test per job guards
+  the shape.
 - **The MCP trust broker authorized the caller's raw arguments.** A broker granting `public/` allowed
   `public/../private/secret.txt`, and the handler then read `private/secret.txt` (measured; the root
   still bounded it, and nothing shipped had a binding). Each tool's `validate` step now runs before

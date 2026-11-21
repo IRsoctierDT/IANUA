@@ -215,8 +215,10 @@ def test_no_checkout_persists_credentials_for_the_third_party_action() -> None:
 
     ``persist-credentials: false`` keeps the token out of ``.git/config``,
     where any later step — including upstream's — could read it. The deps
-    mode's own ``git fetch`` of the pull request base is anonymous against
-    this public repository, so nothing needs it.
+    mode's own ``git fetch`` of the pull request base is anonymous, and since
+    the repository went private it is refused. The base commit comes from the
+    checkout's full history instead (see the test below), so nothing after
+    checkout needs a credential.
     """
     for name, job in _jobs().items():
         for step in job.get("steps") or []:
@@ -228,6 +230,40 @@ def test_no_checkout_persists_credentials_for_the_third_party_action() -> None:
                 "persist-credentials: false, so the token is written to "
                 ".git/config before third-party code runs."
             )
+
+
+@pytest.mark.security
+def test_the_deps_diff_reads_its_base_from_the_checkout_not_a_credential() -> None:
+    """The base commit must already be local when the third-party action runs.
+
+    The action fetches the pull request base itself, after checkout has removed
+    the token. On a private repository that fetch is refused, so the diff
+    depends on the checkout having fetched full history while it still held the
+    token. Measured on #351 and #353 with ``fetch-depth: 1``: "could not read
+    Username", then "No package-lock.json at <base sha>", exit 2. The
+    alternative, persisting the token, hands it to vendor code, which the test
+    above forbids. ``0`` is compared by type as well as value, because
+    ``False == 0`` in Python and ``fetch-depth: false`` is not full history.
+    """
+    for name, job in _jobs().items():
+        steps = job.get("steps") or []
+        if not any(
+            str(step.get("uses", "")).startswith(f"{_PENTHERA}@")
+            and (step.get("with") or {}).get("mode") == "deps"
+            for step in steps
+        ):
+            continue
+        checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+        assert len(checkouts) == 1, f"job {name!r} should check out exactly once"
+        depth = (checkouts[0].get("with") or {}).get("fetch-depth")
+        assert type(depth) is int and depth == 0, (
+            f"the checkout in job {name!r} sets fetch-depth {depth!r}; the deps "
+            "diff needs the base commit locally, because the action's own "
+            "fetch of it carries no credential and a private repository refuses it."
+        )
+        break
+    else:
+        pytest.fail("no job runs Penthera in deps mode; this test is pinning nothing")
 
 
 @pytest.mark.security
