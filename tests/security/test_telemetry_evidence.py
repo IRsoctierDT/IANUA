@@ -272,6 +272,56 @@ def test_overlapping_rules_refuse_rather_than_double_count(tmp_path: Path) -> No
         assert "overlap" in by_id[rule_id].reason
 
 
+def test_selecting_rules_changes_which_statements_return_never_what_they_say(
+    tmp_path: Path,
+) -> None:
+    """Review on #351: ``--rule`` filtered the map before the scan, so selecting one
+    of two overlapping rules dropped the other from evaluation and turned the
+    overlap refusal into a SUPPORTED statement with enforced counts, for the same
+    chain and the same mapping digest. Each rule selected alone must say exactly
+    what it says when the whole map is reported."""
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _gate(audit, "fetch_url")
+    _gate(audit, "read_kb")
+    raw = json.loads(DEFAULT_MAP_PATH.read_text())
+    twin = json.loads(json.dumps(raw["rules"][0]))
+    twin["id"] = "PEP-TOOL-GATE-TWIN"
+    raw["rules"].append(twin)
+    evidence_map = parse_evidence_map(json.dumps(raw).encode())
+    reader = AuditLogger(tmp_path / "audit.log", signer=HmacSigner(key))
+
+    def report(rule_ids: list[str] | None) -> dict[str, dict[str, object]]:
+        stmts = build_statements(
+            reader, evidence_map, since=SINCE, until=UNTIL, generated_at=NOW, rule_ids=rule_ids
+        )
+        return {s.rule_id: s.to_dict() for s in stmts}
+
+    full = report(None)
+    assert set(full) == {r.id for r in evidence_map.rules}
+    assert full["PEP-TOOL-GATE"]["status"] == StatementStatus.UNSUPPORTED.value
+    for rule in evidence_map.rules:
+        assert report([rule.id]) == {rule.id: full[rule.id]}, rule.id
+    alone = report(["PEP-TOOL-GATE"])["PEP-TOOL-GATE"]
+    assert alone["counts"] is None
+    assert "overlap" in str(alone["reason"])
+
+
+def test_an_empty_rule_selection_is_refused_not_vacuously_clean(tmp_path: Path) -> None:
+    """No statements would carry no UNSUPPORTED status, which reads as clean."""
+    key = os.urandom(32)
+    _gate(_writer(tmp_path / "audit.log", key), "fetch_url")
+    with pytest.raises(ValueError, match="selects no rule"):
+        build_statements(
+            AuditLogger(tmp_path / "audit.log", signer=HmacSigner(key)),
+            load_evidence_map(),
+            since=SINCE,
+            until=UNTIL,
+            generated_at=NOW,
+            rule_ids=[],
+        )
+
+
 def test_approval_refusals_from_the_real_gate_are_blocked_and_leak_nothing(tmp_path: Path) -> None:
     """``authorize`` names the target in its record; the statement must not carry it."""
     key = os.urandom(32)

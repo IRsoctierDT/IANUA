@@ -96,7 +96,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--rule",
         action="append",
         default=None,
-        help="Evaluate only this rule id (repeatable). Default: every rule in the map.",
+        help=(
+            "Report only this rule id (repeatable). Every rule in the map is still "
+            "evaluated, so selecting one of two overlapping rules is still UNSUPPORTED. "
+            "Default: report every rule."
+        ),
     )
     parser.add_argument(
         "--map",
