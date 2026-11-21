@@ -10,7 +10,7 @@ speaks to. This module writes that sentence, from a committed and versioned
 mapping (``compliance/evidence_map.json``) over the hash-chained audit records
 the platform's enforcement points already write.
 
-It is built around the six ways such a sentence goes wrong, each of which is a
+It is built around the seven ways such a sentence goes wrong, each of which is a
 refusal here rather than a caveat in a footnote:
 
 1. **Counting a block the control did not enforce.** ``guarded.enforce`` in
@@ -33,6 +33,16 @@ refusal here rather than a caveat in a footnote:
 6. **Leaking what was blocked.** Approval records name hosts and addresses,
    which ``AGENTS.md`` §5 treats as sensitive. A statement carries counts and
    the chain's head only — no actor, action, target, or reason from any record.
+   The one exception is a rule that declares a **reason grammar**: the statement
+   then also names the detector identity that grammar parsed out of the reasons
+   (a code version and a committed ruleset digest), and nothing else from them.
+7. **Pooling two classifiers into one count.** This applies to an enforcement
+   point whose decision comes from a versioned detector. A rule declaring a
+   reason grammar (:data:`REASON_GRAMMARS`) has every matched record's reason
+   parsed by the writer's own strict parser. A reason that does not parse, or
+   that contradicts the record's decision, makes the statement UNSUPPORTED. So
+   does a period whose records name more than one detector version, because a
+   count over two detectors describes neither of them.
 
 **Completeness of the population**, which is what an auditor tests first, is
 handled explicitly: a period that starts before the oldest record retention
@@ -60,7 +70,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -68,11 +78,15 @@ from pathlib import Path
 from typing import Any
 
 from agents.policies.audit import AuditLogger
+from agents.policies.injection_screen import ScreenError
+from agents.policies.injection_screen import parse_reason as parse_screen_reason
 from compliance.frameworks import Framework
 
 DEFAULT_MAP_PATH = Path(__file__).with_name("evidence_map.json")
 MAP_SCHEMA = "ianua.evidence_map"
-SUPPORTED_MAP_VERSIONS = frozenset({1})
+#: Version 2 adds the per-rule ``reason_grammar`` key. Version 1 maps, which have
+#: no such key, still load and behave exactly as before.
+SUPPORTED_MAP_VERSIONS = frozenset({1, 2})
 
 MAX_MAP_BYTES = 256 * 1024
 MAX_RULES = 64
@@ -89,7 +103,7 @@ _PRINTABLE = re.compile(r"^[\x20-\x7e]+$")
 _OVERCLAIM = re.compile(r"\b(satisf\w*|certif\w*|compliant|guarantee\w*)\b", re.IGNORECASE)
 
 _TOP_KEYS = frozenset({"schema", "version", "rules"})
-_RULE_KEYS = frozenset(
+_RULE_KEYS_V1 = frozenset(
     {
         "id",
         "title",
@@ -100,6 +114,9 @@ _RULE_KEYS = frozenset(
         "framework_refs",
     }
 )
+#: Exact keys per map version. A version 2 rule must state its grammar, even as
+#: ``null``, so leaving it out is a load error rather than a silent default.
+_RULE_KEYS = {1: _RULE_KEYS_V1, 2: _RULE_KEYS_V1 | {"reason_grammar"}}
 _MATCH_KEYS = frozenset({"actor", "action", "action_class"})
 _SELECTOR_KEYS = frozenset({"any", "exact", "prefix", "exclude_prefix"})
 _REF_KEYS = frozenset({"framework", "reference", "rationale"})
@@ -127,7 +144,76 @@ class Outcome(Enum):
 
     ALLOWED = "allowed"
     BLOCKED = "blocked"
+    # Kept from the model; the request it belonged to went ahead without it.
+    WITHHELD = "withheld"
     HELD = "held"  # stopped pending a human approval
+
+
+#: How each outcome reads in a statement, in the order a statement lists them.
+#: A statement lists only the outcomes its rule declares, so a control that cannot
+#: hold an action never reports "0 held for human approval".
+_OUTCOME_WORDS: tuple[tuple[Outcome, str], ...] = (
+    (Outcome.BLOCKED, "blocked"),
+    (Outcome.WITHHELD, "withheld from the model"),
+    (Outcome.HELD, "held for human approval"),
+    (Outcome.ALLOWED, "allowed"),
+)
+
+
+@dataclass(frozen=True)
+class DetectorBinding:
+    """The versioned classifier behind a decision, as its record's reason names it.
+
+    Every field is produced by the writer's own strict parser, so each is a code
+    identity or a hex digest of a committed file, never content from the input.
+    """
+
+    detector: str  # "<name>/<version>"
+    engine: str  # the matching engine's version, which can change without the ruleset
+    rules_sha256: str  # the exact committed ruleset that was matched
+
+
+def _injection_screen_detector(reason: str, decision: str) -> DetectorBinding | None:
+    """Read a ``screen()`` record's reason. ``None`` if it is not one the screen wrote.
+
+    ``parse_reason`` is the screen's full grammar, so a full parse proves the reason
+    holds grammar fields only. The decision must agree with it: the screen writes
+    ``deny`` exactly when a rule matched and ``allow`` exactly when none did. A record
+    where the two disagree was not written by the screen, and is not counted.
+    """
+    try:
+        fields = parse_screen_reason(reason)
+    except ScreenError:
+        return None
+    flagged = fields["matched"] != "-"
+    if decision not in ("allow", "deny") or flagged != (decision == "deny"):
+        return None
+    return DetectorBinding(
+        detector=fields["detector"], engine=fields["engine"], rules_sha256=fields["rules_sha256"]
+    )
+
+
+#: The reason grammars a map rule may declare. Closed: a map cannot name a parser
+#: that is not in this table, so adding one is a reviewed code change.
+REASON_GRAMMARS: Mapping[str, Callable[[str, str], DetectorBinding | None]] = {
+    "injection_screen": _injection_screen_detector,
+}
+
+#: Limits added to every statement of a rule that declares the grammar. Wording is
+#: fixed in code, like :data:`LIMITS`, and never taken from the map.
+_GRAMMAR_LIMITS: Mapping[str, tuple[str, ...]] = {
+    "injection_screen": (
+        "A withheld segment matched a committed rule; it is not a confirmed attack. Text "
+        "that quotes an injection phrase, such as security training material, is "
+        "withheld too, so this is neither a count of attempts nor of detections.",
+        "The detector is rule-based. Its known misses (homoglyphs, leetspeak, "
+        "paraphrase, other languages, encodings, and an instruction split across "
+        "segments) are pinned as misses, and nothing here measures recall or the "
+        "false-positive rate.",
+        "Each decision is one screened segment, such as one retrieved passage or one "
+        "log-derived facts line, not one request or one document.",
+    ),
+}
 
 
 class StatementStatus(Enum):
@@ -178,6 +264,20 @@ class EvidenceRule:
     report_only_actor_suffix: str | None
     outcomes: Mapping[str, Outcome]
     framework_refs: tuple[MappedRef, ...]
+    reason_grammar: str | None  # a key of REASON_GRAMMARS, or None
+
+    @property
+    def limits(self) -> tuple[str, ...]:
+        """Every limit a statement of this rule carries."""
+        if self.reason_grammar is None:
+            return LIMITS
+        return LIMITS + _GRAMMAR_LIMITS[self.reason_grammar]
+
+    @property
+    def declared(self) -> tuple[Outcome, ...]:
+        """The outcomes this rule can classify, in the order a statement lists them."""
+        present = set(self.outcomes.values())
+        return tuple(outcome for outcome, _ in _OUTCOME_WORDS if outcome in present)
 
 
 @dataclass(frozen=True)
@@ -195,13 +295,23 @@ class OutcomeCounts:
 
     allowed: int
     blocked: int
+    withheld: int
     held: int
     observed: int  # recorded in report-only mode: not enforced, excluded from the above
 
     @property
     def enforced(self) -> int:
         """The population: every decision the control actually enforced."""
-        return self.allowed + self.blocked + self.held
+        return self.allowed + self.blocked + self.withheld + self.held
+
+    def of(self, outcome: Outcome) -> int:
+        """The count for one outcome."""
+        return {
+            Outcome.ALLOWED: self.allowed,
+            Outcome.BLOCKED: self.blocked,
+            Outcome.WITHHELD: self.withheld,
+            Outcome.HELD: self.held,
+        }[outcome]
 
 
 @dataclass(frozen=True)
@@ -233,6 +343,9 @@ class EvidenceStatement:
     framework_refs: tuple[MappedRef, ...]
     mapping_version: int
     mapping_digest: str
+    declared: tuple[Outcome, ...]  # the outcomes the rule classifies, in listing order
+    detector: DetectorBinding | None  # set only when exactly one detector decided the period
+    limits: tuple[str, ...]
 
     def render(self) -> str:
         """The statement as text an auditor reads. Wording is fixed in code."""
@@ -252,16 +365,25 @@ class EvidenceStatement:
                 "nothing to attest."
             )
         else:
+            words = dict(_OUTCOME_WORDS)
+            breakdown = ", ".join(
+                f"{counts.of(outcome):,} {words[outcome]}" for outcome in self.declared
+            )
             lines.append(
                 f"{period} the enforcement point {self.enforcement_point} recorded "
-                f"{_count(counts.enforced, 'enforced decision')}: {counts.blocked:,} blocked, "
-                f"{counts.held:,} held for human approval, {counts.allowed:,} allowed."
+                f"{_count(counts.enforced, 'enforced decision')}: {breakdown}."
             )
         if counts.observed:
             verb = "was" if counts.observed == 1 else "were"
             lines.append(
                 f"{_count(counts.observed, 'further decision')} {verb} recorded in "
                 "report-only mode and not enforced; excluded from every count above."
+            )
+        if self.detector is not None:
+            lines.append(
+                f"Classified by detector {self.detector.detector}, engine "
+                f"{self.detector.engine}, ruleset sha256 {self.detector.rules_sha256[:16]}...; "
+                "every record in the period names this one detector version."
             )
         if self.chain is not None:
             lines.append(_render_chain(self.chain))
@@ -274,7 +396,7 @@ class EvidenceStatement:
             for ref in self.framework_refs
         )
         lines.append("Limits:")
-        lines.extend(f"  - {limit}" for limit in LIMITS)
+        lines.extend(f"  - {limit}" for limit in self.limits)
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -292,9 +414,17 @@ class EvidenceStatement:
             else {
                 "enforced": self.counts.enforced,
                 "blocked": self.counts.blocked,
+                "withheld": self.counts.withheld,
                 "held": self.counts.held,
                 "allowed": self.counts.allowed,
                 "observed_report_only": self.counts.observed,
+            },
+            "detector": None
+            if self.detector is None
+            else {
+                "detector": self.detector.detector,
+                "engine": self.detector.engine,
+                "rules_sha256": self.detector.rules_sha256,
             },
             "chain": None
             if self.chain is None
@@ -319,7 +449,7 @@ class EvidenceStatement:
                 "version": self.mapping_version,
                 "digest": self.mapping_digest,
             },
-            "limits": list(LIMITS),
+            "limits": list(self.limits),
             "statement": self.render(),
         }
 
@@ -450,8 +580,16 @@ def _refs(obj: object, where: str) -> tuple[MappedRef, ...]:
     return tuple(refs)
 
 
-def _rule(obj: object, index: int) -> EvidenceRule:
-    rule = _exact_keys(obj, _RULE_KEYS, f"rules[{index}]")
+def _grammar(value: object, where: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in REASON_GRAMMARS:
+        raise EvidenceMapError(f"{where} must be null or one of {sorted(REASON_GRAMMARS)}")
+    return value
+
+
+def _rule(obj: object, index: int, version: int) -> EvidenceRule:
+    rule = _exact_keys(obj, _RULE_KEYS[version], f"rules[{index}]")
     rule_id = rule["id"]
     if not isinstance(rule_id, str) or not _RULE_ID.match(rule_id):
         raise EvidenceMapError(f"rules[{index}].id must match {_RULE_ID.pattern}")
@@ -473,6 +611,7 @@ def _rule(obj: object, index: int) -> EvidenceRule:
         report_only_actor_suffix=suffix,
         outcomes=_outcomes(rule["outcomes"], f"{where}.outcomes"),
         framework_refs=_refs(rule["framework_refs"], f"{where}.framework_refs"),
+        reason_grammar=_grammar(rule.get("reason_grammar"), f"{where}.reason_grammar"),
     )
 
 
@@ -500,7 +639,7 @@ def parse_evidence_map(raw: bytes) -> EvidenceMap:
     rules_obj = top["rules"]
     if not isinstance(rules_obj, list) or not 1 <= len(rules_obj) <= MAX_RULES:
         raise EvidenceMapError(f"evidence map rules must be a list of 1-{MAX_RULES} rules")
-    rules = tuple(_rule(item, i) for i, item in enumerate(rules_obj))
+    rules = tuple(_rule(item, i, version) for i, item in enumerate(rules_obj))
     ids = [r.id for r in rules]
     if len(set(ids)) != len(ids):
         raise EvidenceMapError("evidence map repeats a rule id")
@@ -535,10 +674,14 @@ def load_evidence_map(path: Path = DEFAULT_MAP_PATH) -> EvidenceMap:
 class _Tally:
     allowed: int = 0
     blocked: int = 0
+    withheld: int = 0
     held: int = 0
     observed: int = 0
     unclassified: int = 0  # matched, in or possibly in the period, but not classifiable
     overlapping: int = 0  # matched this rule and another one
+    # Every detector version an in-period record named, report-only ones included:
+    # the statement describes both, so neither may come from a second detector.
+    detectors: set[DetectorBinding] = field(default_factory=set)
 
 
 @dataclass
@@ -593,6 +736,17 @@ class _Scan:
             return
         if not self.since <= stamp < self.until:
             return
+        if rule.reason_grammar is not None:
+            reason = record.get("reason")
+            binding = (
+                REASON_GRAMMARS[rule.reason_grammar](reason, decision)
+                if isinstance(reason, str)
+                else None
+            )
+            if binding is None:  # not a record the declared writer wrote: fail closed
+                tally.unclassified += 1
+                return
+            tally.detectors.add(binding)
         if observed:
             tally.observed += 1
             return
@@ -603,6 +757,8 @@ class _Scan:
             tally.allowed += 1
         elif outcome is Outcome.BLOCKED:
             tally.blocked += 1
+        elif outcome is Outcome.WITHHELD:
+            tally.withheld += 1
         else:
             tally.held += 1
 
@@ -674,7 +830,9 @@ def build_statements(
         reason: str,
         counts: OutcomeCounts | None = None,
         chain: ChainBinding | None = None,
+        detector: DetectorBinding | None = None,
     ) -> EvidenceStatement:
+        unsupported = status is StatementStatus.UNSUPPORTED
         return EvidenceStatement(
             rule_id=rule.id,
             title=rule.title,
@@ -686,11 +844,16 @@ def build_statements(
             generated_at=generated_at.isoformat(),
             # The single place that enforces "an unsupported statement carries no
             # numbers": callers pass what they counted, and it is withheld here.
-            counts=None if status is StatementStatus.UNSUPPORTED else counts,
+            counts=None if unsupported else counts,
             chain=chain,
             framework_refs=rule.framework_refs,
             mapping_version=evidence_map.version,
             mapping_digest=evidence_map.digest,
+            declared=rule.declared,
+            # Withheld with the counts: an unsupported statement names no detector,
+            # so it cannot be quoted as "detector X ran" either.
+            detector=None if unsupported else detector,
+            limits=rule.limits,
         )
 
     def refuse_all(reason: str, chain: ChainBinding | None = None) -> tuple[EvidenceStatement, ...]:
@@ -736,8 +899,13 @@ def build_statements(
     for rule in rules:
         tally = scan.tallies[rule.id]
         counts = OutcomeCounts(
-            allowed=tally.allowed, blocked=tally.blocked, held=tally.held, observed=tally.observed
+            allowed=tally.allowed,
+            blocked=tally.blocked,
+            withheld=tally.withheld,
+            held=tally.held,
+            observed=tally.observed,
         )
+        detector = next(iter(tally.detectors)) if len(tally.detectors) == 1 else None
         if tally.overlapping:
             out.append(
                 statement(
@@ -747,6 +915,7 @@ def build_statements(
                     "selectors overlap, so no record can be attributed to one control",
                     counts,  # passed and then withheld by statement(): one place holds the rule
                     chain,
+                    detector,
                 )
             )
         elif tally.unclassified:
@@ -755,16 +924,34 @@ def build_statements(
                     rule,
                     StatementStatus.UNSUPPORTED,
                     f"{tally.unclassified} matched records carry a decision the map does not "
-                    "classify or a timestamp that cannot be placed in the period",
+                    "classify, a timestamp that cannot be placed in the period, or a reason "
+                    "the rule's declared grammar does not parse or that contradicts the "
+                    "record's decision",
                     counts,
                     chain,
+                    detector,
+                )
+            )
+        elif len(tally.detectors) > 1:
+            out.append(
+                statement(
+                    rule,
+                    StatementStatus.UNSUPPORTED,
+                    f"records in the period name {len(tally.detectors)} detector versions "
+                    "(detector, engine or ruleset digest differ); one statement never pools "
+                    "two detectors, so split the period where the detector changed",
+                    counts,
+                    chain,
+                    detector,
                 )
             )
         elif counts.enforced == 0:
             reason = "no enforced decisions in the period"
             if counts.observed:
                 reason += f"; {counts.observed} were recorded in report-only mode"
-            out.append(statement(rule, StatementStatus.NO_EVIDENCE, reason, counts, chain))
+            out.append(
+                statement(rule, StatementStatus.NO_EVIDENCE, reason, counts, chain, detector)
+            )
         else:
-            out.append(statement(rule, StatementStatus.SUPPORTED, "", counts, chain))
+            out.append(statement(rule, StatementStatus.SUPPORTED, "", counts, chain, detector))
     return tuple(out)
