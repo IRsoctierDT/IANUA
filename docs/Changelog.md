@@ -131,6 +131,14 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **The anonymous-git guard missed six anonymous calls and failed four harmless lines.** #356's rule in
+  `tests/security/test_workflow_permissions.py` matched one regex per physical line, so a `git \` line
+  continuation, `git submodule update`, `git remote update` and `git archive --remote` passed, as did a fetch
+  before a persisted checkout later in the job and a checkout of another repository; `git log --grep=push`,
+  `grep pull .git/config`, a quoted `echo` and `git branch --list 'pull/*'` failed (all measured). The rule
+  now reads the script as bash does, counts a credential only from the step that creates it and only for this
+  repository, and names the fix for each call. Workflows are parsed with YAML 1.2 booleans, because
+  `yaml.safe_load` read `persist-credentials: yes` as `true` where GitHub reads the string `"yes"`.
 - **The prompt-injection screen no longer misses an invisible character used as a word
   separator (`agents/policies/injection_screen.py`, engine 2).** Stripping a zero-width
   space, word joiner, soft hyphen, variation selector or combining mark *between* two words
