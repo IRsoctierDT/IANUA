@@ -19,7 +19,7 @@ exclude = ["tests*"]
 attack = ["data/*.json", "pins/*.json", "collection-index.json"]
 intel = ["*.json", "seed/*.json", "behaviors/*.json", "store.sha256"]
 agents = ["policies/policy.json", "mapping/rules/*.json", "mapping/rules.sha256"]
-compliance = ["attestations.json"]
+compliance = ["attestations.json", "evidence_map.json"]
 
 [project]
 name = "ianua"

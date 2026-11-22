@@ -24,6 +24,10 @@ class Framework(Enum):
     NIST_CSF = "NIST CSF 2.0"
     SOC_2 = "SOC 2 (Trust Services Criteria)"
     ISO_27001 = "ISO/IEC 27001:2022"
+    # NIST AI 100-1 (January 2023). A voluntary framework of outcome statements,
+    # not a pass/fail standard: evidence *supports* a subcategory, and nothing
+    # in this package says it "satisfies" one (see compliance/telemetry.py).
+    NIST_AI_RMF = "NIST AI RMF 1.0"
 
 
 @dataclass(frozen=True)
