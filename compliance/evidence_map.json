@@ -1,6 +1,6 @@
 {
   "schema": "ianua.evidence_map",
-  "version": 1,
+  "version": 2,
   "rules": [
     {
       "id": "PEP-TOOL-GATE",
@@ -12,6 +12,7 @@
         "action_class": {"any": true}
       },
       "report_only_actor_suffix": "[report-only]",
+      "reason_grammar": null,
       "outcomes": {
         "allow": "allowed",
         "deny": "blocked",
@@ -55,6 +56,7 @@
         "action_class": {"exact": ["containment"]}
       },
       "report_only_actor_suffix": null,
+      "reason_grammar": null,
       "outcomes": {
         "allow": "allowed",
         "deny": "blocked"
@@ -74,6 +76,39 @@
           "framework": "SOC 2 (Trust Services Criteria)",
           "reference": "CC8.1",
           "rationale": "A firewall alias change is made only after a recorded, signed approval of that exact change, so the authorization precedes the change and is retained with it."
+        }
+      ]
+    },
+    {
+      "id": "PEP-PROMPT-INJECTION",
+      "title": "Prompt-injection screen on untrusted model input",
+      "enforcement_point": "agents/policies/injection_screen.py::screen",
+      "match": {
+        "actor": {"any": true},
+        "action": {"exact": ["screen:prompt_injection.direct", "screen:prompt_injection.indirect"]},
+        "action_class": {"any": true}
+      },
+      "report_only_actor_suffix": "[report-only]",
+      "reason_grammar": "injection_screen",
+      "outcomes": {
+        "allow": "allowed",
+        "deny": "withheld"
+      },
+      "framework_refs": [
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.7",
+          "rationale": "Untrusted text is screened against a committed, digest-identified ruleset before it reaches the model, and each decision is recorded with the detector version, which documents that a security control on the AI system's input operated across the period. It does not evaluate how much the control misses."
+        },
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.4",
+          "rationale": "Every segment of retrieved or log-derived text sent toward the model is screened and recorded, admitted and withheld alike, so the model's untrusted input is monitored while the platform runs rather than sampled."
+        },
+        {
+          "framework": "NIST CSF 2.0",
+          "reference": "DE.CM-09",
+          "rationale": "Data entering the model's runtime is checked for known prompt-injection patterns on every use, and each match is recorded in a hash-chained log as a potentially adverse event."
         }
       ]
     }
