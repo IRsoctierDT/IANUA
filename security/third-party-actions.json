@@ -169,7 +169,7 @@
       "status": "reviewed",
       "reviewed_version": "2.6.0",
       "reviewed_sha": "23f22cd43608bae7a1f1fa2603d7314dee9538a5",
-      "reviewed_in": "#324, token scope narrowed in #327; re-reviewed at 2.6.0 on 2026-11-23 after #361 moved the pin without one",
+      "reviewed_in": "#324, token scope narrowed in #327; re-reviewed at 2.6.0 in #368 (2026-11-23) after #361 moved the pin without one",
       "reason": "OpenSSF Scorecard reporting. Predates this file.",
       "execution": {
         "using": "docker",
