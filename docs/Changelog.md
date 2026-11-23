@@ -30,6 +30,11 @@ All notable changes to this project. Versions correspond to git tags.
 - **`AuditLogger.scan_verified`**: verify a chain and visit every record of the same snapshot under
   one lock; a failed chain is never visited. Read-only.
 - **NIST AI RMF 1.0 joins the framework catalogue** (`compliance/frameworks.py`).
+- **Evidence contract Surface 4: the ATB audit chain, record format v1 as shipped**
+  (`docs/EVIDENCE_CONTRACT.md` §8A, `evidence-contract/0.2-draft`). It pins the envelope, the digest
+  (`at` hashed only when present), the checkpoint, ten reader rules with a reason code each, what an
+  active-segment reader does not prove, and v1's known weaknesses. Its vectors are one file ATB's writer
+  generates and gates in its own CI, pinned as V7 (§9.6). Defects D-3, D-4 and D-5 are recorded, all measured.
 - **Dependabot PRs repair their own derived artifacts (`.github/workflows/dependabot-derived.yml`).**
   On a `dependabot/uv/` or `dependabot/npm_and_yarn/` pull request, a credential-free job
   regenerates the pip locks and SBOM, and a second job commits them with a GitHub App token
@@ -171,6 +176,14 @@ All notable changes to this project. Versions correspond to git tags.
   recorded in the workflow, `security/third-party-actions.json` and DESIGN §11. `test_workflow_permissions.py`
   gains a `PERSISTED_CHECKOUTS` allow-list and a guard that fails any `git` network call in a job holding no
   persisted credential, so no later change can reintroduce a step that works only while the repository is public.
+- **The Pending Approvals tab refused every audit chain ATB writes with a clock or after a rotation.**
+  Measured against vectors ATB's own writer generates: 6 of 8 real chains were refused (`record hash
+  mismatch` for a clocked one, `chain break` for a rotated one), and a forged `at` on a clockless record
+  was accepted. `dashboard/escalations.py` now hashes `at` when present, verifies a rotated chain from
+  its leading `chain_checkpoint` and says what that leaves unproven, and refuses an unknown envelope key,
+  a non-string `at`, a repeated JSON member, `NaN`, a misplaced or malformed checkpoint and a sealed
+  segment. `tests/fixtures/atb_audit_chain_vectors.json` is ATB's vector file, pinned by SHA-256
+  (contract Surface 4, record format v1).
 - **The MCP trust broker authorized the caller's raw arguments.** A broker granting `public/` allowed
   `public/../private/secret.txt`, and the handler then read `private/secret.txt` (measured; the root
   still bounded it, and nothing shipped had a binding). Each tool's `validate` step now runs before

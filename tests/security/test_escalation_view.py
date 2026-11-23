@@ -7,6 +7,14 @@ The view must verify the broker's hash chain before trusting any record —
 an edited, truncated, or reordered chain must raise, never render. Chains
 here are built with the same canonical algorithm the broker documents, so
 these tests need no dependency on the broker package.
+
+The contract cases come from ``tests/fixtures/atb_audit_chain_vectors.json``,
+a byte-identical copy of the vectors ATB's own writer generates
+(``agent-trust-broker`` ``tests/security/vectors/audit_chain_v1.json``),
+pinned here and in ``docs/EVIDENCE_CONTRACT.md`` Surface 4 by SHA-256. Two
+defects reached the dashboard because nothing tested this reader against
+what the broker actually writes: a clocked chain failed with ``record hash
+mismatch`` and a rotated one with ``chain break``.
 """
 
 from __future__ import annotations
@@ -21,7 +29,13 @@ from typing import Any
 
 import pytest
 
-from dashboard.escalations import MAX_CHAIN_BYTES, AuditChainError, load_chain_view
+from dashboard.escalations import (
+    MAX_CHAIN_BYTES,
+    V1_ENVELOPE,
+    AuditChainError,
+    anchor_caveat,
+    load_chain_view,
+)
 
 _GENESIS = "sha256:" + "0" * 64
 
@@ -241,3 +255,164 @@ def test_chain_read_is_bounded(tmp_path: Path) -> None:
         handle.write(b" ")
     with pytest.raises(AuditChainError, match="larger than"):
         load_chain_view(chain)
+
+
+# --------------------------------------------------- contract Surface 4 v1
+
+_VECTORS = Path(__file__).resolve().parents[1] / "fixtures" / "atb_audit_chain_vectors.json"
+#: SHA-256 of the vendored vectors; the ATB original and the contract carry the same value.
+_VECTORS_SHA256 = "05fa02aea5ab147a509d6ccf19867fe74bf001450d22a9d8aac6423795d278da"
+_DOCUMENT: dict[str, Any] = json.loads(_VECTORS.read_text(encoding="utf-8"))
+
+#: Each contract reason code, as this reader words its refusal.
+_REASON_MESSAGES = {
+    "malformed": "not valid JSON|record is not an object|missing decision_id/payload",
+    "duplicate_key": "duplicate JSON member",
+    "unknown_key": "unknown envelope key",
+    "at_not_string": "`at` is not a string",
+    "prev_mismatch": r"chain break \(prev_hash mismatch\)",
+    "hash_mismatch": "record hash mismatch",
+    "checkpoint_position": "chain_checkpoint is not the first record",
+    "checkpoint_anchor": "checkpoint anchor",
+    "checkpoint_shape": "checkpoint shape",
+    "sealed_segment": "sealed segment",
+}
+
+
+def _cases(result: str) -> list[Any]:
+    return [
+        pytest.param(case, id=case["name"])
+        for case in _DOCUMENT["tests"]
+        if case["result"] == result
+    ]
+
+
+def _case(name: str) -> dict[str, Any]:
+    return next(case for case in _DOCUMENT["tests"] if case["name"] == name)
+
+
+def _chain_of(tmp_path: Path, lines: list[str]) -> Path:
+    chain = tmp_path / "audit.jsonl"
+    chain.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    return chain
+
+
+def _digest_v1(prev: str, decision_id: str, payload: dict[str, Any], at: str | None) -> str:
+    """The v1 digest, written out here so the tests do not trust the module under test."""
+    canonical: dict[str, Any] = {"decision_id": decision_id, "payload": payload, "prev": prev}
+    if at is not None:
+        canonical["at"] = at
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _forge_head(lines: list[str], edit: Any) -> list[str]:
+    """Edit the first record's payload and re-hash the file, as a keyless forger can."""
+    bodies = [json.loads(line) for line in lines]
+    edit(bodies[0]["payload"])
+    prev = bodies[0]["prev_hash"]
+    out = []
+    for body in bodies:
+        body["prev_hash"] = prev
+        body["record_hash"] = _digest_v1(prev, body["decision_id"], body["payload"], body.get("at"))
+        prev = body["record_hash"]
+        out.append(json.dumps(body, sort_keys=True, separators=(",", ":")))
+    return out
+
+
+def test_vendored_vectors_are_pinned() -> None:
+    """The vectors are the ones the contract names, and every reason has a message here."""
+    assert hashlib.sha256(_VECTORS.read_bytes()).hexdigest() == _VECTORS_SHA256
+    assert _DOCUMENT["contract"] == {"surface": 4, "recordFormat": 1}
+    assert set(_DOCUMENT["envelope"]) == V1_ENVELOPE
+    assert set(_DOCUMENT["reasons"]) == set(_REASON_MESSAGES)
+
+
+@pytest.mark.parametrize("case", _cases("valid"))
+def test_contract_valid_vector_verifies(case: dict[str, Any], tmp_path: Path) -> None:
+    """ATB-written chains verify, clocked or not, rotated or not, with the right queue."""
+    view = load_chain_view(_chain_of(tmp_path, case["lines"]))
+    expected = case["expected"]
+    assert view.records == expected["records"]
+    assert [p.ref for p in view.pending] == expected["pending"]
+    assert view.segment == expected["segment"]
+    assert view.since == expected["since"]
+
+
+@pytest.mark.parametrize("case", _cases("invalid"))
+def test_contract_invalid_vector_is_refused(case: dict[str, Any], tmp_path: Path) -> None:
+    """Each contract refusal is an ``AuditChainError`` naming the reason."""
+    with pytest.raises(AuditChainError, match=_REASON_MESSAGES[case["expected"]["reason"]]):
+        load_chain_view(_chain_of(tmp_path, case["lines"]))
+
+
+def test_rotated_view_states_what_it_does_not_prove(tmp_path: Path) -> None:
+    """A genesis view has no caveat; a rotated one names its anchor and the open gaps."""
+    assert anchor_caveat(load_chain_view(_chain_of(tmp_path, _case("clocked")["lines"]))) is None
+    view = load_chain_view(_chain_of(tmp_path, _case("rotated")["lines"]))
+    caveat = anchor_caveat(view)
+    assert caveat is not None
+    assert f"segment {view.segment} (after {view.since})" in caveat
+    assert "Not proven by this view: the archived segments" in caveat
+    assert "atb verify --expect-tip" in caveat
+    assert "seal tag" not in caveat
+
+
+def test_keyed_checkpoint_is_flagged_as_unverified_here(tmp_path: Path) -> None:
+    """A checkpoint carrying ``auth`` verifies by hash, and the caveat says the tag was not read."""
+    lines = _forge_head(
+        _case("rotated")["lines"], lambda p: p.__setitem__("auth", "hmac-sha256:" + "0" * 64)
+    )
+    view = load_chain_view(_chain_of(tmp_path, lines))
+    assert view.keyed_checkpoint is True
+    assert "seal tag is not verified here" in (anchor_caveat(view) or "")
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (lambda p: p.__setitem__("segment", True), "segment fields are not integers"),
+        (lambda p: p.__setitem__("prev_segment_last_decision", "x](https://e.example)"), "shape"),
+        (lambda p: p.__setitem__("approvals", list(p["pending"])), "a ref is carried twice"),
+        (lambda p: p.__setitem__("detached", None), "detached is not a list"),
+        (lambda p: p.__setitem__("pending", [{"ref": 7}]), "entry without a ref"),
+    ],
+    ids=["bool-segment", "markdown-since", "ref-twice", "detached", "non-string-ref"],
+)
+def test_checkpoint_shape_is_validated_after_rehash(
+    edit: Any, message: str, tmp_path: Path
+) -> None:
+    """A correctly re-hashed checkpoint in a bad shape is refused, not rendered."""
+    lines = _forge_head(_case("rotated_checkpoint_only")["lines"], edit)
+    with pytest.raises(AuditChainError, match=message):
+        load_chain_view(_chain_of(tmp_path, lines))
+
+
+def test_non_finite_number_and_nested_duplicate_are_refused(tmp_path: Path) -> None:
+    """``NaN`` and a repeated member inside the payload are refused, not hashed."""
+    chain = tmp_path / "audit.jsonl"
+    payload_text = '{"type":"t","score":NaN}'
+    body = f'"decision_id":"d1","payload":{payload_text}'
+    chain.write_text(
+        f'{{{body},"prev_hash":"{_GENESIS}","record_hash":"sha256:{"0" * 64}"}}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(AuditChainError, match="non-finite number NaN"):
+        load_chain_view(chain)
+    payload = {"type": "t", "ref": "r"}
+    good = _digest_v1(_GENESIS, "d1", payload, None)
+    nested = '{"decision_id":"d1","payload":{"ref":"x","type":"t","ref":"r"},'
+    chain.write_text(nested + f'"prev_hash":"{_GENESIS}","record_hash":"{good}"}}\n')
+    with pytest.raises(AuditChainError, match="duplicate JSON member 'ref'"):
+        load_chain_view(chain)
+
+
+def test_approvals_tab_renders_the_anchor_caveat() -> None:
+    """The tab that renders ``load_chain_view`` also renders ``anchor_caveat``."""
+    app = Path(__file__).resolve().parents[2] / "dashboard" / "app.py"
+    calls = {
+        node.func.id
+        for node in ast.walk(ast.parse(app.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert {"load_chain_view", "anchor_caveat"} <= calls

@@ -9,7 +9,7 @@
 > |---|---|
 > | **Document** | Cross-Repository Evidence Contract |
 > | **Status** | **Draft — not ratified.** No clause binds any repository until §13 is complete and the owner signs off. |
-> | **Version** | `evidence-contract/0.1-draft` |
+> | **Version** | `evidence-contract/0.2-draft` |
 > | **Owner** | Repository maintainer (human) |
 > | **Parties** | `IRsoctierDT/IANUA` · `IRsoctierDT/IANUA-Broker` (`mcpscan`) · `IRsoctierDT/agent-trust-broker` (ATB) |
 > | **Companion docs** | [`AGENTS.md`](../AGENTS.md) §5 · [`DESIGN.md`](../DESIGN.md) §5 · IANUA-Broker `docs/proposals/ATB_POSTURE_CHECK.md` · IANUA-Broker ADR-17 |
@@ -20,16 +20,17 @@
 ## 1. Executive Summary
 
 Three repositories already exchange evidence, and until now nothing described the exchange
-in one place. The result is the drift this document exists to stop: **two defects were found
-by measurement while drafting it** (§11), one of which makes every honest Agent Trust Broker
-deployment grade `HIGH` on a `mcpscan` governance finding, and one of which makes a routine
-`mcpscan` minor release break IANUA's dashboard import outright.
+in one place. The result is the drift this document exists to stop: **five defects have been
+found by measurement while drafting it** (§10). One makes every honest Agent Trust Broker
+deployment grade `HIGH` on a `mcpscan` governance finding; one made a routine `mcpscan` minor
+release break IANUA's dashboard import outright; and two made IANUA's escalation view refuse
+every audit chain ATB writes with a clock or after a rotation.
 
 The exchange is **files only**. No clause here licenses a socket, a listener, or egress to
 any host. That is deliberate and it is a security boundary, not an implementation
 convenience: see §12.4.
 
-Three surfaces carry evidence. Their shipped status is uneven, and stating that plainly is
+Four surfaces carry evidence. Their shipped status is uneven, and stating that plainly is
 the point of the table:
 
 | # | Surface | Producer | Consumer | Producer status | Consumer status |
@@ -37,9 +38,11 @@ the point of the table:
 | **1** | Scan report JSON | `mcpscan` | IANUA dashboard | **Shipped** | **Shipped** (`dashboard/scan_reports.py`) |
 | **2** | `broker.json` posture manifest | ATB | `mcpscan` | **Not built** | **Shipped** (`src/mcpscan/checks/broker.py`) |
 | **3** | Canonical tool-manifest digest | `mcpscan` | ATB, `mcpscan` | **Shipped** (`discovery/live_tools.py`) | ATB has no equivalent |
+| **4** | Audit chain (record format v1) | ATB | IANUA dashboard | **Shipped** (`atb/persistence.py`, ATB-05 lifecycle) | **Shipped, conforming** (`dashboard/escalations.py`, `IRsoctierDT/IANUA#353`) |
 
-Surface 1 is the only bridge that works end to end today. Surface 2 has a reader and no
-writer, and the reader cannot be satisfied (§11, D-1). Surface 3 is computed on one side only.
+Surfaces 1 and 4 work end to end today. Surface 2 has a reader and no writer, and the reader
+cannot be satisfied (§10, D-1). Surface 3 is computed on one side only. Surface 4's reader
+refused most of what the writer produced until `IRsoctierDT/IANUA#353` (§10, D-3 and D-4).
 
 ## 2. Objectives and Non-Goals
 
@@ -66,14 +69,16 @@ writer, and the reader cannot be satisfied (§11, D-1). Surface 3 is computed on
    writes  broker.json  ──(2)──►  reads it, grades posture
                                   writes scan report JSON  ──(1)──►  reads it, renders
    must adopt tool digest ◄──(3)──  owns the digest algorithm
+   writes the audit chain  ──────────────────(4)─────────────────────────►  verifies it, renders the queue
 ```
 
 **`mcpscan` owns surfaces 2 and 3; ATB conforms to them.** That ordering is set by
 IANUA-Broker's ADR-17 and restated in its `docs/proposals/ATB_POSTURE_CHECK.md` §1 — it keeps
 the dependency direction correct, because the alternative has the scanner depending on the
-runtime it is assessing. **IANUA owns no surface.** It is a read-only consumer of surface 1
-and a prospective consumer of surface 2; it defines only the limits it applies to what it
-reads (§7.3).
+runtime it is assessing. **ATB owns surface 4**, its own audit chain; the reader conforms to
+the format the writer ships, and §8A records that format as shipped rather than as designed.
+**IANUA owns no surface.** It is a read-only consumer of surfaces 1 and 4 and a prospective
+consumer of surface 2; it defines only the limits it applies to what it reads (§7.3, §8A.4).
 
 ## 4. Normative Language
 
@@ -407,6 +412,155 @@ tool_map_digest = hashlib.sha256(("ianua-tool-map-v2\n" + material).encode("utf-
 Sorted, so tool order from `tools/list` does not affect it. Domain-separated, so it cannot
 collide with a per-tool digest. Bare hex, per §5.3.
 
+## 8A. Surface 4 — ATB Audit Chain, Record Format v1 (as shipped)
+
+> Numbered 8A so that §9–§15, which the other repositories cite, keep their numbers.
+
+**Status: shipped on both ends.** Producer: ATB's `JsonlAuditStore` and the ATB-05 segment
+lifecycle. Consumer: IANUA's `dashboard/escalations.py` (the Pending Approvals tab). **This
+entry records v1 as shipped by ATB at `7f9316b`.** It describes the format; it does not
+endorse it. §8A.6 lists the weaknesses v1 carries, and §8A.7 the direction for v2.
+
+### 8A.1 The file **(measured)**
+
+- UTF-8 JSONL, one record per line: the **active segment**, the file ATB's own
+  `ATB_AUDIT_CHAIN` names (IANUA reads the same variable). After a rotation the sealed
+  archives sit beside it as `<name>.seg-NNNNNN`. A Surface 4 reader is given the active file
+  and **MUST NOT discover or read the archives**: it reads what an operator declared and
+  nothing it found.
+- The **record envelope** is exactly these keys, a closed set in v1: `decision_id` (string,
+  `ATB-DEC-` plus at least six digits, sequential within a lineage), `payload` (object),
+  `prev_hash` and `record_hash` (`sha256:` plus 64 lowercase hex, §5.3), and an optional
+  `at` (string).
+- Each line is `json.dumps(body, sort_keys=True, separators=(",", ":"))` with the default
+  `ensure_ascii=True`, so a line is ASCII however much non-ASCII text its payload holds
+  (ATB `atb.persistence._record_line`).
+
+### 8A.2 The digest **(measured, `atb.audit.digest`)**
+
+```python
+C = {"decision_id": decision_id, "payload": payload, "prev": prev_hash}
+if at is not None:
+    C["at"] = at                                   # only when the record carries `at`
+record_hash = "sha256:" + hashlib.sha256(
+    json.dumps(C, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+```
+
+- This is §5.1's chain-record form. Genesis `prev_hash` is `sha256:` plus 64 zeros.
+- **`at` participates only when present.** A record written without a clock hashes in the
+  three-key form forever; one written with a clock is bound to its timestamp. "Absent" and
+  "present" cannot collide, because the member name is inside the canonical object.
+- `at` is emitted as `YYYY-MM-DDTHH:MM:SS.mmmZ`: UTC, milliseconds, an uppercase `Z`
+  (`atb.audit.utc_now`). A reader **MUST treat it as an opaque string** in the digest and
+  **MUST NOT require that format**. It is hashed, so a format check adds no integrity, and a
+  check stricter than the producer is D-3 again.
+
+### 8A.3 Records a reader meets **(measured)**
+
+| `payload.type` | Meaning | Fields a reader uses |
+|---|---|---|
+| `escalation_submitted` | an escalation awaits a human | `ref`, `subject`, `action`, `resource`, `reason` |
+| `escalation_resolved` | a named human approved or denied it | `ref`, `approved`, `approver`, `reason` |
+| `approval_consumed` | an approval was spent once | `ref` |
+| `chain_checkpoint` | opens every segment after the first | below |
+| `chain_rotated` | seals a segment; nothing follows it in that file | none |
+| `segment_detached` | authorizes an archive's retirement | none (no queue effect) |
+| *(no `type`)* | a policy decision | none |
+
+A **`chain_checkpoint`** is anchored to the sealed tip: its `prev_hash` is the `record_hash`
+of the previous segment's final `chain_rotated` record. Its payload is `type`, `segment`
+(an integer, at least 2), `prev_segment` (`segment − 1`), `prev_segment_records`,
+`prev_segment_last_decision`, `prev_segment_digest` (sha256 of the archive's bytes), and the
+carried open state:
+
+- `pending`: escalations still awaiting a decision, each with `ref`, `subject`, `action`,
+  `resource`, `reason` and `at`.
+- `approvals`: approved but not yet consumed, each with `ref`, `subject`, `action`,
+  `resource`, `approver` and `at`.
+- `detached`: segments authorized off-volume.
+- `auth`: an `hmac-sha256:` seal tag (§5.3), present only when ATB has a seal key.
+
+### 8A.4 Reader rules, v1 (normative on any reader outside ATB)
+
+A reader MUST refuse the **whole file**, never render part of it, when any of the following
+holds. Each rule has a reason code, and each code is a vector in §9.6.
+
+| # | Condition | Code |
+|---|---|---|
+| 1 | A line is not a JSON object, or lacks a string `decision_id` or an object `payload` | `malformed` |
+| 2 | Any JSON object, at any depth, repeats a member name (§12.5) | `duplicate_key` |
+| 3 | A record carries an envelope key outside §8A.1's set | `unknown_key` |
+| 4 | `at` is present and is not a string, `null` included | `at_not_string` |
+| 5 | `prev_hash` is not the previous record's `record_hash` (genesis for the first record of an un-rotated file) | `prev_mismatch` |
+| 6 | `record_hash` does not recompute (§8A.2) | `hash_mismatch` |
+| 7 | A `chain_checkpoint` is anywhere but the first record | `checkpoint_position` |
+| 8 | A leading checkpoint's `prev_hash` is not a well-formed record hash, or is genesis | `checkpoint_anchor` |
+| 9 | A leading checkpoint's `segment` and `prev_segment` are not integers (by exact type, so `true` fails) with `segment ≥ 2` and `prev_segment = segment − 1`; or `prev_segment_last_decision` is not a string; or `pending`, `approvals` or `detached` is not a list; or an entry is not an object with a string `ref`; or a `ref` is carried twice | `checkpoint_shape` |
+| 10 | Any `chain_rotated` record is present: the file is mid-rotation, or is an archive | `sealed_segment` |
+
+A reader SHOULD also refuse `NaN` and `Infinity`, which are not JSON. IANUA does.
+
+**Rule 3 is the one place §11's "ignore unknown fields" does not apply**, and the reason is
+specific to a hash chain. A new envelope key that the digest covers changes the digest,
+which §11 already classes as a major. A key the digest does not cover is unauthenticated
+content with no reason to be in a hash chain. Unknown keys **inside `payload`** are covered
+by the hash, and a reader MUST ignore them, as §11 says.
+
+**A reader that accepts a leading checkpoint MUST:**
+- verify forward from its `prev_hash` as the anchor;
+- seed the queue from `pending` (still open) and `approvals` (resolved and unconsumed),
+  then apply the segment's own records;
+- state, wherever it shows the result, what that does not prove (§8A.5);
+- never verify `auth`, because a reader outside ATB must never hold the seal key, and say
+  so.
+
+### 8A.5 What an active-segment reader proves, and what it does not
+
+**Proves:** the file is internally consistent. Every record links to its predecessor and
+recomputes, from genesis or from a well-formed checkpoint anchor, so any edit that does not
+also recompute every later hash is detected.
+
+**Does not prove**, and each item is either a `KNOWN_LIMIT` vector or named here:
+- **(a)** anything against a writer who recomputes hashes. The chain is unkeyed, so the
+  control is an anchor the operator recorded elsewhere: `atb verify --expect-tip`, ATB's
+  `check_anchor`.
+- **(b)** that the tail is complete (vector `truncated_tail`).
+- **(c)** that the archived segments are intact.
+- **(d)** that the checkpoint's carried queue was honest when written (vector
+  `forged_checkpoint_dropped_pending`). **ATB's own deep verify does not prove (d) after
+  the second rotation either:** `IRsoctierDT/agent-trust-broker#35`, measured.
+- **(e)** the checkpoint's seal tag.
+
+This is the same boundary ATB's `atb verify --active-only` prints as PROVEN and NOT PROVEN,
+and IANUA's dashboard renders it as `anchor_caveat`.
+
+### 8A.6 Known weaknesses of v1 (recorded, not endorsed)
+
+1. **No version field.** A reader cannot tell v1 from a successor; a change shows up only as
+   a hash mismatch. The vectors in the producer's CI are what turn that into a test failure
+   rather than a reader outage, and they are the whole defence.
+2. **No domain separation** in the digest.
+3. **Canonical JSON is the hashed form** (§5.1). It is safe only while both sides use the
+   same encoder; the vectors pin it with non-ASCII text and a non-BMP character.
+4. **Ordinary records are unkeyed.** Seal tags cover lifecycle records only, and §8A.5 (a)
+   follows.
+5. **ATB's own active-only verifier does not enforce rules 2, 3, 4, 8, 9 and 10** (seven
+   measured divergences across those rules), each held as a strict `xfail` in ATB's
+   `tests/security/test_audit_chain_vectors.py`.
+6. **`IRsoctierDT/agent-trust-broker#35`:** after the second rotation, ATB's deep verify
+   neither re-derives the head checkpoint's carried state nor verifies its seal tag.
+
+### 8A.7 v2 direction (proposed; nothing is implemented)
+
+- A record version member `v`. A missing `v` means v1, never "latest"; an unknown `v` is
+  refused.
+- A domain-separated digest, for example `sha256(b"ATB-AUDIT-v2\x00" + canonical_bytes)`.
+  Certificate Transparency v2 (RFC 9162) separates leaf and node hashes for the same reason.
+- The head (`count`, tip hash) published out of band. §7.3's `evidence.expect_tip` already
+  binds that for `broker.json`, and v2 should reuse it rather than add a second mechanism.
+- v2 is a major under §11 and gets its own vector file. The v1 vectors stay, to test v1
+  readers.
+
 ## 9. Test Vectors
 
 ### 9.1 Provenance
@@ -423,6 +577,7 @@ Computed from the shipped implementations at `agent-trust-broker@85cf4d4` and
 | V4 | `tool_map_digest` of `sorted([V1, V3])` | `2bbfceaa654be24954cc255307a612592e4555f93be087a477b58b35180e258a` |
 | V5 | ATB `digest()` of the §9.3 record | `sha256:ff66a2ddf2bbc604766b4f4751e36ce1da1f865d4c24810bd355964bdb9a090a` |
 | V6 | v2 `auth` over the §9.4 body | `hmac-sha256:9e30d4b9f261ebac208da2a0f50b9f1ac29d144bc9d274f603e1f4a43bab09a5` |
+| V7 | sha256 of the §9.6 chain-vector file, generated at `agent-trust-broker@7f9316b`'s writer | `05fa02aea5ab147a509d6ccf19867fe74bf001450d22a9d8aac6423795d278da` |
 
 ### 9.2 Tool fixture (V1–V4)
 
@@ -455,6 +610,29 @@ Each repository MUST carry these vectors as a test that runs in its own CI, asse
 side of each surface. A vector that cannot be reproduced from a repository's shipped code is
 a contract violation in that repository, not a stale vector — the vectors are regenerated only
 by a deliberate, reviewed contract version bump.
+
+### 9.6 Chain-vector file (Surface 4, V7)
+
+Unlike V1–V6, Surface 4's vectors are **a file both repositories load**, not values
+transcribed into each. The future enhancement §14 names, started here.
+
+- **Canonical copy:** ATB, `tests/security/vectors/audit_chain_v1.json`. It is generated by
+  `tests/security/audit_chain_vectors.py`, which runs ATB's real writer (PEP →
+  `PolicyEngine` → `EscalationQueue` → `JsonlAuditStore`, plus `execute_rotation`) under a
+  fixed clock and copies the written lines verbatim. The output is byte-identical on CPython
+  3.11, 3.12 and 3.13.
+- **Vendored copy:** IANUA, `tests/fixtures/atb_audit_chain_vectors.json`, byte-identical to
+  the canonical copy.
+- **Pin:** V7, the file's SHA-256, asserted by IANUA's `tests/security/test_escalation_view.py`.
+- **Producer drift gate:** ATB's `tests/security/test_audit_chain_vectors.py` fails when the
+  writer's output differs from the committed file. An encoding change therefore fails in
+  the producer's CI, before any reader sees it.
+- **Contents:** 23 cases, 8 `valid` and 15 `invalid`. Each `invalid` case names one §8A.4
+  reason code. Two `valid` cases are flagged `KNOWN_LIMIT` on purpose: `truncated_tail`
+  and `forged_checkpoint_dropped_pending`. A conforming active-segment reader accepts both,
+  and the vectors say so rather than imply a guarantee.
+- **Negative cases** are mechanical mutations of ATB's lines. Hashes are recomputed with
+  ATB's own `atb.audit.digest` only where a case models a keyless forger (flag `REHASHED`).
 
 ## 10. Defects Found While Drafting
 
@@ -532,6 +710,43 @@ Two things found while fixing it are worth carrying forward:
   written as a library property that answers differently than the author assumed — so it is
   pinned by test rather than left to the next reader.
 
+### D-3 — IANUA's escalation view refuses every chain ATB writes with a clock (P1) — **FIXED**
+
+ATB-05 put `at` inside the record digest when present (§8A.2), and IANUA's reader hashed the
+three-key form only. **Measured against the §9.6 vectors on the pre-fix reader:**
+- every clocked chain was refused with `record hash mismatch`;
+- the reader **accepted** an `at` added to a record written without one (vectors
+  `tamper_add_at`, `at_null` and `at_not_string`), because it never read the field.
+
+So the one bug was an outage and an integrity gap at once. **Fixed** by IANUA's §8A.4
+reader, `dashboard/escalations.py`, merged in `IRsoctierDT/IANUA#353`.
+
+### D-4 — IANUA's escalation view refuses every chain after a rotation (P1) — **FIXED**
+
+The active segment opens at a `chain_checkpoint` anchored to the sealed tip, and IANUA's
+reader required genesis, so it refused every rotated chain with `chain break`. Six of the
+eight valid vectors were refused in all, and D-3 and D-4 together account for every one.
+The owner chose to accept the checkpoint as the anchor (§8A.4, §8A.5) over the two
+alternatives:
+- **Verifying the whole segment family** was refused, because it makes the reader discover
+  and read files nobody declared.
+- **Refusing rotated chains** was refused, because the view would go dark at the first
+  routine rotation.
+
+**Fixed** in `IRsoctierDT/IANUA#353`, merged.
+
+### D-5 — ATB's deep verify misses an edited head checkpoint after two rotations (P1)
+
+Found while writing §8A.5. After the second rotation, `verify_family` neither re-derives the
+head checkpoint's carried state nor verifies its seal tag. An edited checkpoint therefore
+passes deep verify with or without a seal key, and ATB's live queue serves the edit; an
+operator-recorded anchor still catches it. Measured, and filed as
+`IRsoctierDT/agent-trust-broker#35`. **Open.**
+
+**The lesson D-3 and D-4 share with D-1:** both ends were tested, and neither was tested
+against the other. The fix is not a better reader but the §9.6 file, which makes the
+producer's bytes the reader's fixture.
+
 ## 11. Versioning
 
 - Each surface carries its own `schema_version`, independent of any repository's release
@@ -573,6 +788,15 @@ rule most likely to erode — the plausible next addition is always "just the la
 
 Personal identifiers MUST NOT be hard-coded into any fixture or vector in any of the three
 repositories.
+
+**Surface 4 is the exception, and the exception is narrow.** The audit chain *is* evidence:
+it carries decision payloads and escalation content by construction, so the list above
+cannot apply to it. The list governs the summary files that cross between repositories
+(Surfaces 1–3). Surface 4 is the broker's own record, **read in place on the node that wrote
+it**. That is why §8A.1 forbids a reader from discovering further files, and why a Surface 4
+reader MUST NOT persist, export or transmit what it reads. IANUA's view holds the verified
+queue in memory for one render and writes nothing. Its vectors name roles
+(`agent:soc-analyst`, `lab-approver`) and RFC 2606 hosts, never people.
 
 ### 12.4 Files, not sockets
 
@@ -644,6 +868,12 @@ names the repository that owns it.
 - [ ] Adopt §8.1 `tool_digest` verbatim; do not re-derive it.
 - [ ] Confirm the §7.3 fields are all derivable from existing state without new collection.
 - [ ] Carry §9's vectors in CI for surfaces 2 and 3.
+- [x] **Surface 4:** generate the §9.6 vector file from the shipped writer and gate it in CI
+      (merged: `IRsoctierDT/agent-trust-broker#36`).
+- [ ] Fix D-5 (`IRsoctierDT/agent-trust-broker#35`).
+- [ ] Decide whether `verify_family(deep=False)` adopts the §8A.4 reader rules. Seven
+      measured divergences are held as strict `xfail`s until then.
+- [ ] Hold a byte-identical copy of this document. None exists at `7f9316b`.
 
 **IANUA**
 - [x] **Decide R2 (relax the importer) and scope it as its own change.** Decided by the
@@ -656,6 +886,12 @@ names the repository that owns it.
 - [ ] Record the surface-2 consumption decision. IANUA reading `broker.json` to show runtime
       protection beside static posture is a **new untrusted input format from a third-party
       producer** and needs explicit human scoping under `AGENTS.md` §6.3 before implementation.
+- [x] **Surface 4:** conform `dashboard/escalations.py` to §8A.4 and carry the §9.6 vectors
+      pinned by V7 (merged: `IRsoctierDT/IANUA#353`). This fixed D-3 and D-4.
+
+**IANUA-Broker** also holds no copy of this document at `8ddd96f`: IANUA's is the only one
+in existence, so §11's same-wave rule has nothing to drift against yet. Ratification has to
+create the other two.
 
 **Owner**
 - [ ] Ratify, promoting this document to `evidence-contract/1.0` and the three copies with it.
@@ -669,18 +905,21 @@ names the repository that owns it.
 | v2 grows an evidence field | Medium | §12.3 names the erosion and the usual first request |
 | A consumer coerces a digest spelling instead of rejecting it | Medium | §5.3 makes rejection the rule and names D-1 as the cost of coercion |
 | This document is cited to justify a network transport | Low, high impact | §12.4 refuses in terms |
+| A producer changes an encoding without a version bump (D-3) | High — it already happened twice | §9.6: the producer's own CI fails when its bytes leave the vector file |
 
 **Cost.** Documentation and tests only. No new dependency on any side — every algorithm here
 is `hashlib`, `hmac`, `json` and `unicodedata`. IANUA's `dependencies = []` is untouched.
 
 **Future enhancements**, each its own reviewed change: surface-2 consumption in the IANUA
 dashboard (blocked on the §13 scoping item); a SARIF projection of `BROKER-*` findings; a
-shared vector file loaded by all three CIs instead of three transcriptions.
+shared vector file loaded by all three CIs instead of three transcriptions (Surface 4 does this
+already, §9.6); Surface 4 v2 (§8A.7).
 
 ## 15. Document Change Log
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-11-21 | `0.2-draft` | **Surface 4 added**, the ATB audit chain, recorded as shipped at `agent-trust-broker@7f9316b` and labelled so: format and digest (§8A.1–8A.3), the reader rules with one reason code each (§8A.4), the boundary of an active-segment reader (§8A.5), v1's known weaknesses (§8A.6) and a v2 direction (§8A.7). It is numbered 8A so §9–§15 keep their numbers. **A shared vector file** replaces transcription for this surface (§9.6, V7), generated by ATB's real writer and gated in ATB's CI. **Three defects** recorded, all measured: D-3 and D-4 made IANUA's view refuse six of eight real chains and are fixed by `IRsoctierDT/IANUA#353`, and D-5 is in ATB's deep verify (`agent-trust-broker#35`). **§12.3 is scoped** to the summary surfaces, because the chain is evidence by construction. A reader rule departs from §11 for the record envelope only, and the reason is stated (§8A.4). §1's two cross-references to §11 that meant §10 are corrected. **No copy of this document exists in ATB or IANUA-Broker**; §13 now says so. |
 | 2026-11-05 | `0.1-draft` rev 6 | **Every closed set is widened, on the owner's decision**, so D-2's class is closed rather than narrowed: `severity`, `overall_grade`, `dimension_grades[]` values, `servers[].grade` and `servers[].state` join `dimension`, each carrying an unknown value under the sentinel and naming its path in the report's new `unrecognized_fields`. The view warns, with a second warning specific to `severity`. Rev 5's argument for leaving them closed is **corrected**: it claimed an unknown severity reads as less urgent than `critical`, and the consumer's view has no severity ranking at all — the filter is alphabetical and the count table insertion-ordered. The real hazard is **filter exclusion**, which is why the mitigation is a signal and a warning rather than an ordering. A malformed value stays fatal in every widened field. |
 | 2026-11-05 | `0.1-draft` rev 5 | Review of rev 4 found two defects, both confirmed. The D-2 fix was **half of one**: accepting an extra `dimension_grades` key still rejected any finding tagged with that dimension, which is the only reason a producer adds one — such a finding is now kept under a consumer-owned sentinel, never dropped and never carrying producer text. And §6.1's field row still said the key set was **exactly** the four, contradicting §6.2 one section later; it and two new rows now match. Also recorded, measured: the same forward-compatibility trap exists in `severity`, `overall_grade`, `servers[].grade` and `servers[].state`, and is deliberately left closed because each orders risk — widening them is the owner's call, and until it is taken D-2's class survives in that narrower form. |
 | 2026-11-05 | `0.1-draft` rev 4 | D-2 is **fixed**: R2 shipped in `dashboard/scan_reports.py`, so an unknown minor and an extra dimension are accepted while an unknown major and a missing dimension still fail closed with named causes. §6.1's row and §6.2 are rewritten around the measured before/after, §10 records the two findings the fix turned up (the version gates a real field; `str.isdigit` would have been a bypass), and §13 checks off both IANUA items while handing `mcpscan` the producer half of R3. **R2's original wording contradicted §11** — it would have kept refusing minor bumps with a better message — and §11 governs, which §6.2 now states rather than leaving the two to disagree. |
