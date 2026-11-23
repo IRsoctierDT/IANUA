@@ -59,7 +59,7 @@ dashboard = [
   "streamlit>=1.67.0",
   # Streamlit's OIDC sign-in (st.login) needs Authlib; without it every
   # non-synthetic classification is a hard denial (dashboard/auth_gate.py).
-  "authlib>=1.9.8",
+  "authlib>=1.9.9",
   "qdrant-client>=1.20.0",
   "sentence-transformers>=6.3.0",
 ]
