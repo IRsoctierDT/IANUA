@@ -37,12 +37,20 @@
     "composite or node action it does -- the steps, or the bundled dist/",
     "entrypoint, are in the vendor's tree at that commit. For a DOCKER action it",
     "may not: the pin fixes action.yml, and action.yml names an image.",
-    "ossf/scorecard-action names `docker://ghcr.io/ossf/scorecard-action:v2.5.0`,",
+    "ossf/scorecard-action names `docker://ghcr.io/ossf/scorecard-action:v2.6.0`,",
     "a mutable tag, so whoever can push that tag chooses the code this repository",
     "executes -- and no SHA pin, Dependabot bump or permissions gate can see a tag",
     "move. The test DERIVES pinned_by_sha from the entrypoint and compares it with",
     "the declaration, so a record cannot claim a pin it does not have, and a",
-    "record with a gap must state it in pin_gap."
+    "record with a gap must state it in pin_gap.",
+    "",
+    "For such a record a major-only rule is not enough: the image: line lives in the",
+    "action.yml the pin names, so ANY new SHA can name a new container. #361 moved",
+    "scorecard-action a minor (2.5.0 -> 2.6.0), every test passed, and image_digest",
+    "went on describing a container that no longer ran. So the gate also requires",
+    "reviewed_sha to equal every pinned SHA and the image tag to equal both the pin's",
+    "version comment and reviewed_version -- in the test at pull request time, and in",
+    "scripts/check_action_image_digest.py at run time, before any registry is asked."
   ],
   "actions": [
     {
@@ -159,43 +167,50 @@
     {
       "action": "ossf/scorecard-action",
       "status": "reviewed",
-      "reviewed_version": "2.5.0",
-      "reviewed_sha": "fa7117db83c52d787ae5a89f350999701505d78e",
-      "reviewed_in": "#324, token scope narrowed in #327",
+      "reviewed_version": "2.6.0",
+      "reviewed_sha": "23f22cd43608bae7a1f1fa2603d7314dee9538a5",
+      "reviewed_in": "#324, token scope narrowed in #327; re-reviewed at 2.6.0 on 2026-11-23 after #361 moved the pin without one",
       "reason": "OpenSSF Scorecard reporting. Predates this file.",
       "execution": {
         "using": "docker",
-        "entrypoint": "docker://ghcr.io/ossf/scorecard-action:v2.5.0",
+        "entrypoint": "docker://ghcr.io/ossf/scorecard-action:v2.6.0",
         "hooks": [],
         "pinned_by_sha": false,
-        "pin_gap": "A Docker action whose image is referenced by the MUTABLE tag v2.5.0, not by a sha256 digest. Our 40-hex pin fixes action.yaml; action.yaml names an image, so the pin does not fix the code that runs. Whoever can push that tag in ghcr.io/ossf chooses the container this repository executes. Alone among the four records here. NOT closed -- referencing the image by digest is upstream's to do -- but now DETECTED: image_digest below is the digest the tag resolved to when measured, and the image-pin job re-resolves it and fails before the analysis job runs. Detection is the weaker property and is recorded as the weaker one: a moved tag is caught on the next run of that workflow, not prevented.",
-        "image_digest": "sha256:1e1481c65fc2407d3fd6ab18a23c741eb4d1c0d9359ebafc4b3ab13aa61d8627",
-        "image_digest_measured_on": "2026-11-05",
+        "pin_gap": "A Docker action whose image is referenced by the MUTABLE tag v2.6.0, not by a sha256 digest. Our 40-hex pin fixes action.yaml; action.yaml names an image, so the pin does not fix the code that runs. Whoever can push that tag in ghcr.io/ossf chooses the container this repository executes. Alone among the four records here. NOT closed -- referencing the image by digest is upstream's to do -- but DETECTED: image_digest below is the digest the tag resolved to when measured, and the image-pin job re-resolves it and fails before the analysis job runs. Detection is the weaker property and is recorded as the weaker one: a moved tag is caught on the next run of that workflow, not prevented. And detection is only as good as this record's match with the pin: reviewed_sha must equal the pinned SHA and the tag must equal its version comment, or the job would watch one image while another runs, which is what #361 left it doing.",
+        "image_digest": "sha256:7f092e5a4a363af001cca6cdb04f111e212173ba602336104394e7febc2c6e48",
+        "image_digest_measured_on": "2026-11-23",
         "image_digest_checked_by": ".github/workflows/scorecard.yml (image-pin job) via scripts/check_action_image_digest.py",
-        "measured_on": "2026-11-05"
+        "measured_on": "2026-11-23"
       },
       "properties_verified": [
-        "runs.using is docker with image: docker://ghcr.io/ossf/scorecard-action:v2.5.0 -- a MUTABLE tag, so the 40-hex pin does NOT fix the code that runs. See execution.pin_gap; the image-pin job watches it",
-        "seven inputs: results_file and results_format (both required), repo_token, publish_results, file_mode, internal_publish_base_url, internal_default_token",
-        "internal_publish_base_url defaults to \"https://api.scorecard.dev\", which is the egress endpoint tests/security/test_scorecard_boundary.py asserts and the one shown for the section 5.1 approval",
+        "runs.using is docker with image: docker://ghcr.io/ossf/scorecard-action:v2.6.0 -- a MUTABLE tag, so the 40-hex pin does NOT fix the code that runs. See execution.pin_gap; the image-pin job watches it",
+        "the pinned commit is the peeled commit of refs/tags/v2.6.0 (the annotated tag object is 56eaeac26fc540dfface1f07f79b9426f1956b4d), v2.6.0 is the newest tag upstream, and 2.5.0's commit is its ancestor fifteen commits back -- read with an anonymous git ls-remote and fetch on 2026-11-23",
+        "eight inputs: results_file and results_format (both required), repo_token, publish_results, file_mode, fail_on_publish_error (NEW in 2.6.0, default false, and meaningful only when publishing), internal_publish_base_url, internal_default_token",
+        "internal_publish_base_url still defaults to \"https://api.scorecard.dev\", which is the egress endpoint tests/security/test_scorecard_boundary.py asserts and the one shown for the section 5.1 approval",
         "publish_results defaults to false AND our step sets it to false explicitly, so the decision is recorded rather than inherited",
         "BOTH repo_token and internal_default_token default to ${{ github.token }}, so the container receives the job's token",
-        "top-level keys are name, description, author, inputs, branding, runs -- no nested action and no composite steps"
+        "top-level keys are name, description, author, inputs, outputs, branding, runs. outputs is NEW in 2.6.0 (results_published, publication_status); there is still no nested action and no composite step",
+        "in the Go SOURCE at the pinned commit (main.go), signing and the POST to the publish URL still run only when INPUT_PUBLISH_RESULTS is the string \"true\" and the event is not pull_request. New in 2.6.0 (internal/publication), the container appends two step outputs to GITHUB_OUTPUT and one line to GITHUB_STEP_SUMMARY, both runner-local files. This is the source, not the image -- see not_reviewed",
+        "the Dockerfile at the pinned commit pins both FROM images by digest (golang:1.27.4 builder, gcr.io/distroless/base runtime), where 2.5.0 used golang:1.27.2 and an older distroless digest",
+        "the v2.6.0 tag resolved to sha256:7f092e5a4a363af001cca6cdb04f111e212173ba602336104394e7febc2c6e48 on 2026-11-23, through this repository's own resolver (scripts/check_action_image_digest.py, redirects refused). The HEAD header, the GET header and a local sha256 of the 856-byte GET body all agreed. It is an OCI image INDEX holding one linux/amd64 image manifest (sha256:7a62770a1e88f3bcaed20cbf9a57206c6531eb77653e415ca3c3c6e8d140877b) and one BuildKit attestation manifest (sha256:d8b3da4446d98910699c5a4a83bf985348fb0dae56e36922ca00bbcd8ff343a6). The index digest content-addresses both, so a change to either moves it. DESIGN.md section 11 records 2.5.0's as single-architecture; whether that one was also an index was not recorded, so no change of format is claimed"
       ],
       "not_reviewed": [
-        "the action's own definition has been read, but the CONTENTS of ghcr.io/ossf/scorecard-action:v2.5.0 have not -- for a Docker action the image IS the code, and it cannot be read from this repository",
+        "the CONTENTS of ghcr.io/ossf/scorecard-action:v2.6.0 -- for a Docker action the image IS the code, and it cannot be read from this repository. The Go source and Dockerfile at the pinned commit were read; nothing here shows the published image was built from them",
+        "the BuildKit attestation manifest in the index: its provenance and SBOM claims were not fetched or verified, and no signature on the image was checked",
         "the contents of that image are additionally not pinned by our SHA, see execution.pin_gap",
-        "what the container does with the token it receives"
+        "what the container does with the token it receives",
+        "the digest was measured from a session whose HTTPS passes through a TLS-intercepting proxy, the residual DESIGN.md section 11 names for this check. Its first proxy-free confirmation is the image-pin job's next run on a GitHub runner, which exits 1 and never starts analysis if the two disagree -- so a lying proxy can fail the job closed but cannot get an unrecorded image run"
       ],
       "bounded_by": [
         "publish_results: false, asserted by tests/security/test_scorecard_boundary.py",
         "the workflow is not one of section 8's required checks; it runs on a schedule and on push",
         "the image-pin job re-resolves the tag and the analysis job needs: it, so a moved tag fails before the image is pulled for analysis",
+        "the record must describe the image that runs: reviewed_sha must equal every pinned uses: SHA, and the image tag must equal the pin's version comment and reviewed_version. tests/security/test_third_party_actions.py enforces it on the pull request, and scripts/check_action_image_digest.py at run time, exiting 2 before it contacts the registry -- so a bump like #361 can no longer leave image_digest describing a container that no longer runs",
         "the job that runs this action holds NO write at all -- the security-events: write moved to a separate code-scanning job that runs no third-party action, because a workflow token is job-scoped and the container would otherwise receive that write through its two token-defaulted inputs",
         "checkout does not persist credentials, in either job",
         "top-level permissions are contents: read and exactly one job adds exactly one write"
       ],
-      "notes": "Reviewed at the pinned SHA on 2026-11-05 (#324). The finding #324 recorded -- that the container received a token carrying security-events: write for an upload it never performs -- is FIXED in #327 rather than still merely recorded. A workflow token is job-scoped, not step-scoped, so least privilege was not expressible inside one job: the write now lives in a code-scanning job that runs only GitHub's own actions, and the SARIF crosses between them as a run artifact. What that buys is stated narrowly -- the write-capable token is now only ever handed to first-party code. It does NOT make the SARIF trustworthy: it is still produced by the unreviewed image and uploaded verbatim. The mutable-tag gap is unchanged and still upstream's to close; #323 detects it."
+      "notes": "Reviewed at the pinned SHA on 2026-11-05 (#324). The finding #324 recorded -- that the container received a token carrying security-events: write for an upload it never performs -- is FIXED in #327 rather than still merely recorded. A workflow token is job-scoped, not step-scoped, so least privilege was not expressible inside one job: the write now lives in a code-scanning job that runs only GitHub's own actions, and the SARIF crosses between them as a run artifact. What that buys is stated narrowly -- the write-capable token is now only ever handed to first-party code. It does NOT make the SARIF trustworthy: it is still produced by the unreviewed image and uploaded verbatim. The mutable-tag gap is unchanged and still upstream's to close; #323 detects it. RE-REVIEWED at 2.6.0 on 2026-11-23. #361 (Dependabot's actions-all group, a minor) moved the pin from the 2.5.0 commit to 23f22cd4 and left this record at 2.5.0, which every test allowed because only majors were gated. The image-pin job would therefore have re-resolved the v2.5.0 tag and passed while analysis pulled v2.6.0, a container whose digest nobody had measured. Measured on the run history, no Scorecard run had started since #361 (its auto-merge pushed with GITHUB_TOKEN, which triggers no workflow), so the unrecorded image had not executed here. Upstream's fifteen commits add one input, an outputs block and job-summary writes, refactor publication while keeping it behind publish_results, and move the Go toolchain and distroless base digests. None of it widens what this workflow grants the container, which is still contents: read. What DID widen is what that grant reaches: since the repository went private on 2026-11-21, contents: read is read access to private source, handed to an image whose contents are unread."
     }
   ]
 }

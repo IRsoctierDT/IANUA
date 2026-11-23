@@ -148,6 +148,19 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **The Scorecard image-pin check had stopped guarding the image that runs.** #361 moved
+  `ossf/scorecard-action` from v2.5.0 to v2.6.0. That is a minor bump, which the
+  review-record gate allows, and `security/third-party-actions.json` kept the v2.5.0 tag and
+  digest. So `scripts/check_action_image_digest.py` would have re-resolved v2.5.0 and passed
+  while the `analysis` job pulled v2.6.0, an image whose digest was never recorded. No
+  Scorecard run started in between, so it had not executed. The record is re-reviewed at
+  v2.6.0 (`23f22cd4`), with the tag's digest measured on 2026-11-23
+  (`sha256:7f092e5a…`, an OCI index). For a Docker action whose image is a mutable tag, the
+  pinned SHA must now equal the record's `reviewed_sha`, and the image tag must equal the
+  pin's version comment and `reviewed_version`. `tests/security/test_third_party_actions.py`
+  fails the pull request, and the script exits 2 before it contacts the registry. Both were
+  red against #361's tree. Every release of such an action now needs a re-review before it
+  merges, which is the intent. The stale `:v2.5.0` references in `scorecard.yml` are updated.
 - **The prompt-injection screen no longer misses an invisible character used as a word
   separator (`agents/policies/injection_screen.py`, engine 2).** Stripping a zero-width
   space, word joiner, soft hyphen, variation selector or combining mark *between* two words

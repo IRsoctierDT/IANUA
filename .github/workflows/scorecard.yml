@@ -53,16 +53,19 @@
 # this repo already pins elsewhere. Dependabot's `actions-all` group keeps them
 # current.
 #
-# v2.5.0 is both the version #232 asked for and the newest tag upstream,
-# measured with `git ls-remote --tags` rather than assumed: the version-sorted
-# list ends v2.4.3, v2.4.4, v2.5.0, with no v2.5.x or v3 above it.
+# v2.6.0 is the version Dependabot moved this to in #361 and the newest tag
+# upstream, measured on 2026-11-23 with `git ls-remote --tags` rather than
+# assumed: the version-sorted list ends v2.4.4, v2.5.0, v2.6.0, with nothing
+# above it. (v2.5.0, the version #232 asked for, was measured the same way.)
 #
 # One trap if anyone re-resolves that pin by hand: `ls-remote` returns two rows
-# for the tag, and only one of them belongs in `uses:`. `refs/tags/v2.5.0` is
-# `46dc3187a971a9febf3aeb7f94ccde489f7bb46a`, the **annotated tag object**;
-# `refs/tags/v2.5.0^{}` is `fa7117db83c52d787ae5a89f350999701505d78e`, the
+# for the tag, and only one of them belongs in `uses:`. `refs/tags/v2.6.0` is
+# `56eaeac26fc540dfface1f07f79b9426f1956b4d`, the **annotated tag object**;
+# `refs/tags/v2.6.0^{}` is `23f22cd43608bae7a1f1fa2603d7314dee9538a5`, the
 # peeled **commit**, which is what is pinned below. Two independent resolutions
-# agree on it — OpenSSF's own committed workflow and the peeled ref.
+# agree on it — Dependabot's bump and the peeled ref.
+#
+# Bumping this pin is not routine, whatever its semver: see the image-pin job.
 name: Scorecard supply-chain analysis
 
 on:
@@ -86,7 +89,7 @@ permissions:
 
 jobs:
   # `ossf/scorecard-action` is a DOCKER action: its `action.yaml` at the SHA
-  # pinned below reads `image: "docker://ghcr.io/ossf/scorecard-action:v2.5.0"`.
+  # pinned below reads `image: "docker://ghcr.io/ossf/scorecard-action:v2.6.0"`.
   # So the 40-hex `uses:` pin fixes `action.yaml` and NOT the container that
   # runs — whoever can push that tag in ghcr.io/ossf chooses the code. Nothing
   # else here can see that happen: the `uses:` SHA does not change, so
@@ -100,6 +103,17 @@ jobs:
   # which is upstream's to do), and the record says so rather than claiming the
   # gap is closed.
   #
+  # It also refuses (exit 2) to answer for a record that describes a different
+  # image from the one `analysis` will run, and it refuses before it contacts
+  # the registry. #361 moved the pin below from v2.5.0 to v2.6.0, a minor, which
+  # the review-record gate allows, and the record stayed at v2.5.0. So this job
+  # would have re-resolved v2.5.0 and passed while `analysis` pulled v2.6.0, an
+  # image whose digest nobody had measured. The record's `reviewed_sha` must now
+  # equal the SHA pinned below, and its image tag must equal the version
+  # comment. `tests/security/test_third_party_actions.py` enforces the same rule
+  # on the pull request, so every bump of this action needs a re-review and a
+  # re-measured digest before it can merge.
+  #
   # It is a separate job, not a step, and that is load-bearing. Measured from
   # the runner's own source (`actions/runner`,
   # `ActionManager.PrepareRepositoryActionAsync`): a Docker action's image is
@@ -112,7 +126,7 @@ jobs:
   # Egress, named in full for the §5.1 record — the two exact URLs, anonymous
   # and read-only, with no credential of this repository's sent:
   #   https://ghcr.io/token?scope=repository:ossf/scorecard-action:pull&service=ghcr.io
-  #   https://ghcr.io/v2/ossf/scorecard-action/manifests/v2.5.0
+  #   https://ghcr.io/v2/ossf/scorecard-action/manifests/v2.6.0
   # The repository and tag come from the record, but the registry does not: the
   # script refuses any host outside its own committed allow-list rather than
   # following the record wherever it points.

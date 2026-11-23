@@ -12,13 +12,14 @@ vendor's tree at that commit). For a **Docker** action it may not: the pin fixes
 ``action.yml``, and ``action.yml`` names an image.
 
 Measured 2026-11-05, ``ossf/scorecard-action`` at the commit this repository
-pins declares::
+then pinned declared ``image: "docker://ghcr.io/ossf/scorecard-action:v2.5.0"``;
+re-measured 2026-11-23 at the v2.6.0 commit #361 moved the pin to, it declares::
 
     runs:
       using: "docker"
-      image: "docker://ghcr.io/ossf/scorecard-action:v2.5.0"
+      image: "docker://ghcr.io/ossf/scorecard-action:v2.6.0"
 
-``v2.5.0`` is a **mutable tag**. Whoever can push it in ``ghcr.io/ossf`` chooses
+``v2.6.0`` is a **mutable tag**. Whoever can push it in ``ghcr.io/ossf`` chooses
 the container this repository executes, and nothing already here can see that
 happen: the ``uses:`` SHA does not change, so Dependabot never opens a pull
 request, and ``tests/security/test_workflow_permissions.py`` sees a correctly
@@ -30,6 +31,19 @@ does **not** make the move impossible — only referencing the image by digest
 does that, which is upstream's to do — so the record keeps
 ``pinned_by_sha: false`` and keeps its ``pin_gap``. Detection is the weaker
 property and is named as the weaker property.
+
+**The record must describe the image that will run, or the check is about
+nothing.** #361 bumped the pin from v2.5.0 to v2.6.0, a minor, which the
+review-record gate lets through by design, and the record stayed at v2.5.0. So
+this script would have re-resolved the v2.5.0 tag and passed while the analysis
+job pulled v2.6.0, an image whose digest had never been recorded. Before it
+contacts any registry it now reads every ``uses:`` of the action in
+``.github/workflows/`` and refuses (exit 2) unless each pin's SHA equals the
+record's ``reviewed_sha``, its ``# vX`` comment names the image tag, and
+``reviewed_version`` does too. The SHA rule is the exact one: the
+``action.yml`` that was read is then the one that runs, whatever upstream calls
+its tags. ``tests/security/test_third_party_actions.py`` applies the same rule
+to the pull request, written separately so one defect cannot disable both.
 
 **Why it cannot be a step inside the job it protects.** Measured from the
 runner's own source (``actions/runner``, ``ActionManager.PrepareRepositoryActionAsync``):
@@ -58,11 +72,23 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
 _REPO = Path(__file__).resolve().parents[1]
 _RECORD = _REPO / "security" / "third-party-actions.json"
+_WORKFLOWS = _REPO / ".github" / "workflows"
+
+#: A ``uses: owner/repo[/path]@ref`` reference, anywhere on a line, so a flow-style
+#: step (``- {uses: ...}``) is read as well as a block one. A local action
+#: (``./path``) and a ``docker://`` step do not match, and neither names a record.
+_USES = re.compile(
+    r"""\buses\s*:\s*["']?(?P<ref>[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+?)@(?P<at>[^\s"',}#]+)"""
+)
+
+#: The trailing ``# v1.2.3`` comment Dependabot maintains beside a SHA pin.
+_VERSION_COMMENT = re.compile(r"#\s*(?P<version>v?\d[\w.\-]*)\s*$")
 
 #: Registries this script is willing to contact. **Declared, never discovered** —
 #: the same control `collect/` applies to log sources and `agents/policies/egress.py`
@@ -109,6 +135,15 @@ class ImageRef(NamedTuple):
     registry: str
     repository: str
     tag: str
+
+
+class Pin(NamedTuple):
+    """One ``uses:`` of an action in a workflow file."""
+
+    workflow: str
+    line: int
+    at: str
+    version: str | None
 
 
 class Determination(NamedTuple):
@@ -229,6 +264,73 @@ def resolve_digest(ref: ImageRef) -> str:
     return digest
 
 
+def workflow_pins(directory: Path) -> dict[str, list[Pin]]:
+    """Every ``uses:`` reference in ``directory``'s workflows, keyed by action ref.
+
+    Reads ``*.yml`` and ``*.yaml``, case-insensitively, since GitHub loads both.
+    A missing directory raises, so ``main`` reports it rather than finding no
+    pins and judging every record against nothing.
+    """
+    found: dict[str, list[Pin]] = {}
+    paths = sorted(
+        path
+        for path in directory.iterdir()
+        if path.is_file() and path.suffix.lower() in (".yml", ".yaml")
+    )
+    for path in paths:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, start=1):
+            comment = _VERSION_COMMENT.search(line)
+            for match in _USES.finditer(line):
+                found.setdefault(match["ref"], []).append(
+                    Pin(
+                        path.name,
+                        number,
+                        match["at"],
+                        comment["version"] if comment else None,
+                    )
+                )
+    return found
+
+
+def _bare(version: str) -> str:
+    """``v2.6.0`` and ``2.6.0`` name one release; compare them without the ``v``."""
+    return version.strip().removeprefix("v")
+
+
+def pin_disagreements(entry: dict[str, Any], ref: ImageRef, pins: Sequence[Pin]) -> list[str]:
+    """Ways the record fails to describe the image its pinned ``action.yml`` names.
+
+    Empty when the record and every pin agree. Not resolving the tag while any
+    of these hold is the point: a digest compared for an image that does not
+    run proves nothing, and a pass on it would read as coverage.
+    """
+    action = str(entry.get("action", ""))
+    reviewed_sha = str(entry.get("reviewed_sha", ""))
+    reviewed_version = str(entry.get("reviewed_version", ""))
+    problems: list[str] = []
+    if not pins:
+        problems.append(f"no workflow pins {action}, so nothing ties this record to what runs")
+    if _bare(reviewed_version) != _bare(ref.tag):
+        problems.append(
+            f"reviewed_version is {reviewed_version!r} but the entrypoint names tag {ref.tag!r}"
+        )
+    for pin in pins:
+        where = f"{pin.workflow}:{pin.line}"
+        if pin.at != reviewed_sha:
+            problems.append(
+                f"{where} pins {action}@{pin.at} but the record reviewed {reviewed_sha}: the "
+                "action.yml that runs is not the one whose image this record names"
+            )
+        if pin.version is None:
+            problems.append(f"{where} has no '# vX.Y.Z' comment to compare with the tag")
+        elif _bare(pin.version) != _bare(ref.tag):
+            problems.append(
+                f"{where} is pinned at {pin.version} but the entrypoint names {ref.tag}"
+            )
+    return problems
+
+
 def docker_records(record: dict[str, Any]) -> list[dict[str, Any]]:
     """Every record whose action executes as a Docker container."""
     return [
@@ -239,13 +341,20 @@ def docker_records(record: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def check(record: dict[str, Any], *, offline: bool) -> list[Determination]:
+def check(
+    record: dict[str, Any], *, offline: bool, pins: Mapping[str, Sequence[Pin]]
+) -> list[Determination]:
     """Compare each tag-referenced Docker record against the registry.
+
+    ``pins`` is :func:`workflow_pins` of the workflows that run the actions. It
+    is required, not defaulted: a default of "no pins" would either fail every
+    record or, worse, be read as permission to skip the comparison.
 
     With ``offline`` the registry is not contacted and only the record itself is
     validated — that every tag-referenced Docker entry carries a committed
-    ``image_digest`` in the right shape. That form is an ordinary offline drift
-    gate and runs with the rest of §7; the networked form runs in CI.
+    ``image_digest`` in the right shape and describes the image its pins run.
+    That form is an ordinary offline drift gate and runs with the rest of §7;
+    the networked form runs in CI.
     """
     out: list[Determination] = []
     for entry in docker_records(record):
@@ -263,6 +372,21 @@ def check(record: dict[str, Any], *, offline: bool) -> list[Determination]:
             continue  # a Dockerfile path, or already digest-pinned
 
         expected = str(execution.get("image_digest", ""))
+        disagreements = pin_disagreements(entry, ref, pins.get(action, ()))
+        if disagreements:
+            out.append(
+                Determination(
+                    action,
+                    image,
+                    expected,
+                    None,
+                    False,
+                    True,
+                    "the record does not describe the image the workflows run, so the "
+                    "registry was not asked about it: " + "; ".join(disagreements),
+                )
+            )
+            continue
         if not _DIGEST.match(expected):
             out.append(
                 Determination(
@@ -326,11 +450,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         record = _load()
+        pins = workflow_pins(_WORKFLOWS)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    results = check(record, offline=args.offline)
+    results = check(record, offline=args.offline, pins=pins)
     if not results:
         # Not a pass: a guard over zero references proves nothing, and the only
         # honest answer is that there was nothing to check.
@@ -370,11 +495,14 @@ def main(argv: list[str] | None = None) -> int:
         # mechanism exists to prevent, one level up.
         print(
             f"\nOK (offline): {len(results)} tag-referenced image(s) each carry a committed "
-            "digest. Nothing was resolved, so this says the record is complete, not that the "
-            "tags have not moved."
+            "digest and match the workflows' pins. Nothing was resolved, so this says the "
+            "record is complete, not that the tags have not moved."
         )
         return 0
-    print(f"\nOK: {len(results)} tag-referenced image(s) still resolve to the committed digest")
+    print(
+        f"\nOK: {len(results)} tag-referenced image(s) match the workflows' pins and still "
+        "resolve to the committed digest"
+    )
     return 0
 
 

@@ -53,6 +53,25 @@ suffices from the entrypoint and compares it with the declaration, and a record
 with a gap must state it in `pin_gap`. The gap itself is upstream's to close;
 what this buys is that it is enumerable and cannot be quietly dropped.
 
+**A tag-referenced Docker record must follow every bump, not every major.** The
+major-only rule above assumes our pin fixes the code that runs, so a minor bump
+changes nothing a reviewer recorded. For a Docker action whose image is a
+mutable tag that assumption fails twice over: the ``image:`` line lives in the
+``action.yml`` the pin names, so any new SHA can name a new image, and the
+committed ``image_digest`` then describes a container that no longer runs.
+Measured on #361: Dependabot moved ``ossf/scorecard-action`` from v2.5.0 to
+v2.6.0, a minor, and every test here passed. The record still named
+``:v2.5.0``, so the image-pin job would have re-resolved v2.5.0 and passed
+while ``analysis`` pulled v2.6.0, whose digest nobody had measured. The
+detection control stayed green and no longer guarded the image that executes.
+So for such a record the pinned SHA must equal ``reviewed_sha`` (the
+``action.yml`` that was read is the one that runs, which needs no assumption
+about upstream's tag naming), and the image tag must equal both the pin's
+version comment and ``reviewed_version``. It fires on every release of such an
+action, and that is the intent: each one swaps the container.
+``scripts/check_action_image_digest.py`` applies the same rule at run time,
+written separately so that one defect cannot disable both layers.
+
 **And the scan reads both extensions GitHub accepts.** `*.yml` alone was a
 bypass of the same shape this repository keeps finding in its own controls — a
 rule written to match one spelling that the thing it stops can simply spell
@@ -535,6 +554,220 @@ def test_a_tag_referenced_docker_action_commits_the_digest_its_tag_resolved_to()
         )
 
 
+# --------------------------------------------------------------------------- #
+# A tag-referenced Docker record must describe the image its pin runs
+# --------------------------------------------------------------------------- #
+
+
+def docker_image_tag(entrypoint: str) -> str | None:
+    """The tag a ``docker://`` entrypoint names, or ``None`` when nothing can move.
+
+    ``None`` for anything that is not a registry reference (a Dockerfile path is
+    built from the pinned tree) and for a reference already pinned by
+    ``@sha256:``. A reference with no tag names the registry's implicit
+    ``latest``, the most mutable tag there is, so it is returned and not skipped.
+    """
+    ref = entrypoint.strip()
+    if not ref.startswith("docker://") or "@sha256:" in ref:
+        return None
+    last = ref.removeprefix("docker://").rsplit("/", 1)[-1]
+    _, sep, tag = last.rpartition(":")
+    return tag if sep else "latest"
+
+
+def _bare(version: str) -> str:
+    """``v2.6.0`` and ``2.6.0`` name one release; compare them without the ``v``."""
+    return version.strip().removeprefix("v")
+
+
+def docker_pin_problems(name: str, entry: dict[str, Any], pins: list[dict[str, str]]) -> list[str]:
+    """Ways a tag-referenced Docker record fails to describe the image its pins run.
+
+    ``pins`` are this action's pins as :func:`pinned_actions` reads them (each may
+    carry a ``workflow`` key for the message). Empty for any record the rule does
+    not cover: a non-Docker action, or a Docker one whose image our pin already
+    fixes. A function and not an inline loop so planted records can drive it,
+    for the reason :func:`unreviewed_record_violations` gives.
+    """
+    execution = entry.get("execution") or {}
+    if str(execution.get("using")) != "docker":
+        return []
+    tag = docker_image_tag(str(execution.get("entrypoint", "")))
+    if tag is None:
+        return []
+    problems: list[str] = []
+    if not pins:
+        problems.append(
+            f"{name}: no workflow pins this action with a version comment, so nothing ties"
+            " the record to the image that runs"
+        )
+    reviewed_version = str(entry.get("reviewed_version", ""))
+    if _bare(reviewed_version) != _bare(tag):
+        problems.append(
+            f"{name}: reviewed_version is {reviewed_version!r} but execution.entrypoint"
+            f" names tag {tag!r}; update the record as one review, not field by field"
+        )
+    for pin in pins:
+        where = f"{pin.get('workflow', 'a workflow')}: {name}"
+        if pin["sha"] != entry.get("reviewed_sha"):
+            problems.append(
+                f"{where} is pinned at {pin['sha']} but the record reviewed"
+                f" {entry.get('reviewed_sha')}. The action.yml that runs is not the one"
+                " read, so its image: line, and with it the image_digest the image-pin"
+                " job compares, may describe a container that no longer runs. Read"
+                " action.yml at the new SHA, re-measure the digest, and re-review"
+            )
+        if _bare(pin["version"]) != _bare(tag):
+            problems.append(
+                f"{where} is pinned at v{_bare(pin['version'])} but execution.entrypoint"
+                f" names tag {tag!r}"
+            )
+    return problems
+
+
+def _pins_by_action() -> dict[str, list[dict[str, str]]]:
+    out: dict[str, list[dict[str, str]]] = {}
+    for path, pin in _all_pins():
+        out.setdefault(pin["ref"], []).append({**pin, "workflow": path.name})
+    return out
+
+
+@pytest.mark.security
+def test_a_tag_referenced_docker_record_describes_the_image_its_pin_runs() -> None:
+    """#361's shape: a minor bump orphaned the committed digest and nothing objected."""
+    pins = _pins_by_action()
+    covered: list[str] = []
+    problems: list[str] = []
+    for name, entry in _records_by_action().items():
+        execution = entry["execution"]
+        if (
+            str(execution["using"]) != "docker"
+            or docker_image_tag(str(execution["entrypoint"])) is None
+        ):
+            continue
+        covered.append(name)
+        problems.extend(docker_pin_problems(name, entry, pins.get(name, [])))
+    assert covered, "no tag-referenced Docker record remains; this rule would be vacuous"
+    assert not problems, (
+        "a tag-referenced Docker action's record does not describe the image the pinned"
+        " action.yml names, so the image-pin job would verify one container while"
+        " another runs:\n  " + "\n  ".join(problems)
+    )
+
+
+_A = "a" * 40
+_B = "b" * 40
+
+
+def _docker_entry(version: str, sha: str, entrypoint: str) -> dict[str, Any]:
+    return {
+        "reviewed_version": version,
+        "reviewed_sha": sha,
+        "execution": {"using": "docker", "entrypoint": entrypoint},
+    }
+
+
+def _planted_pins(*pins: tuple[str, str]) -> list[dict[str, str]]:
+    """Parse planted ``uses:`` lines through the module's own pin parser."""
+    text = "".join(f"      - uses: vendor/thing@{sha} # {version}\n" for sha, version in pins)
+    return pinned_actions(text)
+
+
+_TAG_V260 = "docker://ghcr.io/vendor/thing:v2.6.0"
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    ("entry", "pins", "expected"),
+    [
+        pytest.param(
+            _docker_entry("2.6.0", _A, _TAG_V260), _planted_pins((_A, "v2.6.0")), 0, id="consistent"
+        ),
+        # #361 itself: the pin moved a minor, the record stayed put. Both the
+        # SHA rule and the tag rule fire, and the major rule does not.
+        pytest.param(
+            _docker_entry("2.5.0", _A, "docker://ghcr.io/vendor/thing:v2.5.0"),
+            _planted_pins((_B, "v2.6.0")),
+            2,
+            id="pr-361-replayed",
+        ),
+        # Upstream re-pointed the release tag at a new commit, and the comment
+        # still reads v2.6.0. Only the SHA rule can see it.
+        pytest.param(
+            _docker_entry("2.6.0", _A, _TAG_V260),
+            _planted_pins((_B, "v2.6.0")),
+            1,
+            id="sha-moved-comment-kept",
+        ),
+        pytest.param(
+            _docker_entry("2.6.0", _A, _TAG_V260),
+            _planted_pins((_A, "v2.6.1")),
+            1,
+            id="comment-moved-sha-kept",
+        ),
+        pytest.param(
+            _docker_entry("2.5.0", _A, _TAG_V260),
+            _planted_pins((_A, "v2.6.0")),
+            1,
+            id="record-half-updated",
+        ),
+        pytest.param(
+            _docker_entry("2.6.0", _A, _TAG_V260),
+            _planted_pins((_A, "v2.6.0"), (_B, "v2.7.0")),
+            2,
+            id="second-workflow-disagrees",
+        ),
+        pytest.param(_docker_entry("2.6.0", _A, _TAG_V260), [], 1, id="no-pin"),
+        pytest.param(
+            _docker_entry("2.6.0", _A, "docker://ghcr.io/vendor/thing"),
+            _planted_pins((_A, "v2.6.0")),
+            2,
+            id="implicit-latest",
+        ),
+    ],
+)
+def test_the_docker_pin_rule_is_driven_against_planted_records(
+    entry: dict[str, Any], pins: list[dict[str, str]], expected: int
+) -> None:
+    """Each plant isolates one way a record can stop describing what runs."""
+    problems = docker_pin_problems("vendor/thing", entry, pins)
+    assert len(problems) == expected, problems
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    ("using", "entrypoint"),
+    [
+        ("node24", "dist/index.js"),
+        ("composite", "inline steps in action.yml"),
+        ("docker", "docker://ghcr.io/vendor/thing@sha256:" + "c" * 64),
+        ("docker", "Dockerfile"),
+    ],
+)
+def test_the_docker_pin_rule_leaves_pinned_code_to_the_major_rule(
+    using: str, entrypoint: str
+) -> None:
+    """Where our SHA already fixes the code, a minor bump is the major rule's business."""
+    entry = _docker_entry("1.0.0", _A, entrypoint)
+    entry["execution"]["using"] = using
+    assert docker_pin_problems("vendor/thing", entry, _planted_pins((_B, "v9.9.9"))) == []
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    ("entrypoint", "tag"),
+    [
+        ("docker://ghcr.io/ossf/scorecard-action:v2.6.0", "v2.6.0"),
+        ("docker://alpine:3.20", "3.20"),
+        ("docker://ghcr.io/ossf/scorecard-action", "latest"),
+        ("docker://ghcr.io/ossf/scorecard-action@sha256:" + "d" * 64, None),
+        ("Dockerfile", None),
+    ],
+)
+def test_the_image_tag_is_read_from_planted_entrypoints(entrypoint: str, tag: str | None) -> None:
+    assert docker_image_tag(entrypoint) == tag
+
+
 @pytest.mark.security
 @pytest.mark.parametrize(
     ("using", "entrypoint", "sufficient"),
@@ -543,7 +776,7 @@ def test_a_tag_referenced_docker_action_commits_the_digest_its_tag_resolved_to()
         ("node24", "dist/index.js", True),
         ("node20", "dist/setup/index.cjs", True),
         # The shipped scorecard case: a mutable tag.
-        ("docker", "docker://ghcr.io/ossf/scorecard-action:v2.5.0", False),
+        ("docker", "docker://ghcr.io/ossf/scorecard-action:v2.6.0", False),
         ("docker", "docker://alpine:latest", False),
         ("docker", "docker://alpine", False),
         # A digest fixes it, in either position.
