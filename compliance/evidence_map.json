@@ -52,7 +52,7 @@
       "enforcement_point": "agents/policies/execution_approval.py::authorize",
       "match": {
         "actor": {"exact": ["approval"], "prefix": ["approval/"]},
-        "action": {"any": true, "exclude_prefix": ["containment:", "sandbox:", "screen:", "tool:"]},
+        "action": {"any": true, "exclude_prefix": ["containment:", "sandbox:", "tool:"]},
         "action_class": {"exact": ["containment"]}
       },
       "report_only_actor_suffix": null,
@@ -86,7 +86,7 @@
       "match": {
         "actor": {"any": true},
         "action": {"exact": ["screen:prompt_injection.direct", "screen:prompt_injection.indirect"]},
-        "action_class": {"exact": ["read_only"]}
+        "action_class": {"any": true}
       },
       "report_only_actor_suffix": "[report-only]",
       "reason_grammar": "injection_screen",

@@ -102,11 +102,18 @@ fails to load rather than matching everything.
 | Rule | Writer (verified against the shipped code) | Selector | Classification |
 |---|---|---|---|
 | `PEP-TOOL-GATE` | `agents/tools/guarded.py::enforce`: `action="tool:<name>"`, actor suffixed `[report-only]` in report mode | action prefix `tool:` | `allow`→allowed · `deny`→blocked · `require_approval`→held |
-| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `sandbox:`, `screen:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
-| `PEP-PROMPT-INJECTION` | `agents/policies/injection_screen.py::screen`: one record per segment, action `screen:prompt_injection.direct` or `.indirect`, class `read_only`, actor suffixed `[report-only]` in report mode | action exact (both channels), class `read_only`; reads its reasons with the `injection_screen` grammar (§3.3) | `allow`→allowed · `deny`→withheld |
+| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `sandbox:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
+| `PEP-PROMPT-INJECTION` | `agents/policies/injection_screen.py::screen`: one record per segment, action `screen:prompt_injection.direct` or `.indirect`, class `read_only`, actor suffixed `[report-only]` in report mode | action exact (both channels), any class; reads its reasons with the `injection_screen` grammar (§3.3), which refuses any class but `read_only` | `allow`→allowed · `deny`→withheld |
 
 A statement lists only the outcomes its rule declares. The approval gate cannot hold an
 action and the screen cannot block one, so neither reports a count it could never have.
+
+The approval rule does not exclude `screen:`, unlike the other writers' prefixes. The
+screen rule selects its two actions exactly, and a refused approval always records
+`"<capability> <target>"`, so no record either writer produces matches both rules.
+Excluding `screen:` would only drop a refusal whose caller named a screen action as the
+capability, which would then be counted by no rule. A forged record that does match both
+is refused by both, as every overlap is.
 
 **Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
 for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not
@@ -125,7 +132,7 @@ security test drives the sandbox's own audit call and asserts that no statement 
 | A matched record has an unknown decision or a naive or unparseable timestamp | UNSUPPORTED | It cannot be classified or placed, and dropping it would change the population. |
 | A record matches two rules | UNSUPPORTED (both) | The map is wrong. Attributing the record to either rule would be a guess. |
 | Verified chain, no enforced decision in the period | NO_EVIDENCE | Never rendered as "0 blocked". Report-only decisions are named. |
-| A record for a rule that reads its reasons has a reason the grammar does not parse, or one that contradicts its decision | UNSUPPORTED | It was not written by the declared writer, so it is not one of that control's decisions. |
+| A record for a rule that reads its reasons has a reason the grammar does not parse, or one that contradicts its decision or its action class | UNSUPPORTED | It was not written by the declared writer, so it is not one of that control's decisions. |
 | Records in the period name more than one detector version | UNSUPPORTED | A count over two detectors describes neither. Split the period where the detector changed. |
 
 ### 3.3 Rules that read their reasons
@@ -138,9 +145,12 @@ reached the chain.
 
 For every in-period record such a rule matches, report-only ones included:
 
-1. The reason must parse in full, and the decision must agree with it: the screen writes
-   `deny` exactly when a rule matched and `allow` exactly when none did. Anything else was
-   not written by the screen.
+1. The reason must parse in full, and the rest of the record must agree with it: the
+   screen writes `deny` exactly when a rule matched and `allow` exactly when none did,
+   and it writes every record with class `read_only` (`injection_screen.ACTION_CLASS`,
+   read from the writer). Anything else was not written by the screen. This is why the
+   rule selects on the action alone: a selector that pinned the class would pass a
+   wrong-class record over silently, where the grammar refuses it.
 2. The parsed **detector identity**, **engine version** and **ruleset sha256** form the
    record's detector version. Engine 2 catches inputs engine 1 missed, and a reworded
    ruleset is a different file, so all three must agree across the period.

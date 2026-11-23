@@ -191,13 +191,15 @@ python scripts/audit_verify.py --log data/rag/screen_audit.log
 ## 7. Future enhancements
 
 - **Phase 2b: the evidence-map rule — shipped.** `PEP-PROMPT-INJECTION` in
-  `compliance/evidence_map.json` selects both screen actions exactly, with class
-  `read_only` and actor `{"any": true}`, and classifies `allow` as allowed and `deny` as
+  `compliance/evidence_map.json` selects both screen actions exactly, with any class
+  and actor `{"any": true}`, and classifies `allow` as allowed and `deny` as
   **withheld**. The `[report-only]` marker routes to the report-only count. The rule
   declares the `injection_screen` reason grammar, so the engine reads every record's
   detector, engine and ruleset digest through `parse_reason()`. It refuses a record whose
-  reason does not parse or contradicts its decision, and a period whose records name more
-  than one detector version. A supported statement names the one detector version that
+  reason does not parse or that contradicts its decision or its class (`read_only`), and
+  a period whose records name more than one detector version. The class is checked by
+  the grammar rather than the selector, so a wrong-class record is refused, not skipped.
+  A supported statement names the one detector version that
   decided the period. See `TELEMETRY_EVIDENCE.md` §3.3; its security tests drive
   `screen()`, the real writer.
 

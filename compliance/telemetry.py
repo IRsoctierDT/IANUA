@@ -39,10 +39,14 @@ refusal here rather than a caveat in a footnote:
 7. **Pooling two classifiers into one count.** This applies to an enforcement
    point whose decision comes from a versioned detector. A rule declaring a
    reason grammar (:data:`REASON_GRAMMARS`) has every matched record's reason
-   parsed by the writer's own strict parser. A reason that does not parse, or
-   that contradicts the record's decision, makes the statement UNSUPPORTED. So
-   does a period whose records name more than one detector version, because a
-   count over two detectors describes neither of them.
+   parsed by the writer's own strict parser. A reason that does not parse, that
+   contradicts the record's decision, or that sits on a record whose action
+   class the writer never records, makes the statement UNSUPPORTED. So does a
+   period whose records name more than one detector version, because a count
+   over two detectors describes neither of them. Such a rule therefore selects
+   on the action alone and leaves the class to the grammar: a selector that
+   pinned the class would pass over a wrong-class record silently, where the
+   grammar refuses it.
 
 **Completeness of the population**, which is what an auditor tests first, is
 handled explicitly: a period that starts before the oldest record retention
@@ -78,6 +82,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.policies.audit import AuditLogger
+from agents.policies.injection_screen import ACTION_CLASS as SCREEN_ACTION_CLASS
 from agents.policies.injection_screen import ScreenError
 from agents.policies.injection_screen import parse_reason as parse_screen_reason
 from compliance.frameworks import Framework
@@ -173,20 +178,39 @@ class DetectorBinding:
     rules_sha256: str  # the exact committed ruleset that was matched
 
 
-def _injection_screen_detector(reason: str, decision: str) -> DetectorBinding | None:
+@dataclass(frozen=True)
+class GrammarInput:
+    """The fields of one matched record that a reason grammar may read.
+
+    A typed record rather than positional strings, so a grammar cannot confuse the
+    decision with the class. It carries no actor and no action: the selector has
+    already matched the action, and the actor is a caller-chosen identity a grammar
+    has no use for.
+    """
+
+    reason: str
+    decision: str
+    action_class: str
+
+
+def _injection_screen_detector(record: GrammarInput) -> DetectorBinding | None:
     """Read a ``screen()`` record's reason. ``None`` if it is not one the screen wrote.
 
     ``parse_reason`` is the screen's full grammar, so a full parse proves the reason
-    holds grammar fields only. The decision must agree with it: the screen writes
-    ``deny`` exactly when a rule matched and ``allow`` exactly when none did. A record
-    where the two disagree was not written by the screen, and is not counted.
+    holds grammar fields only. The rest of the record must agree with it. The screen
+    writes ``deny`` exactly when a rule matched and ``allow`` exactly when none did,
+    and it writes every record with :data:`injection_screen.ACTION_CLASS`, read from
+    the writer rather than restated. A record that disagrees on either was not
+    written by the screen, and is not counted.
     """
+    if record.action_class != SCREEN_ACTION_CLASS:
+        return None
     try:
-        fields = parse_screen_reason(reason)
+        fields = parse_screen_reason(record.reason)
     except ScreenError:
         return None
     flagged = fields["matched"] != "-"
-    if decision not in ("allow", "deny") or flagged != (decision == "deny"):
+    if record.decision not in ("allow", "deny") or flagged != (record.decision == "deny"):
         return None
     return DetectorBinding(
         detector=fields["detector"], engine=fields["engine"], rules_sha256=fields["rules_sha256"]
@@ -195,7 +219,7 @@ def _injection_screen_detector(reason: str, decision: str) -> DetectorBinding | 
 
 #: The reason grammars a map rule may declare. Closed: a map cannot name a parser
 #: that is not in this table, so adding one is a reviewed code change.
-REASON_GRAMMARS: Mapping[str, Callable[[str, str], DetectorBinding | None]] = {
+REASON_GRAMMARS: Mapping[str, Callable[[GrammarInput], DetectorBinding | None]] = {
     "injection_screen": _injection_screen_detector,
 }
 
@@ -739,7 +763,9 @@ class _Scan:
         if rule.reason_grammar is not None:
             reason = record.get("reason")
             binding = (
-                REASON_GRAMMARS[rule.reason_grammar](reason, decision)
+                REASON_GRAMMARS[rule.reason_grammar](
+                    GrammarInput(reason=reason, decision=decision, action_class=action_class)
+                )
                 if isinstance(reason, str)
                 else None
             )
@@ -926,7 +952,7 @@ def build_statements(
                     f"{tally.unclassified} matched records carry a decision the map does not "
                     "classify, a timestamp that cannot be placed in the period, or a reason "
                     "the rule's declared grammar does not parse or that contradicts the "
-                    "record's decision",
+                    "record's decision or action class",
                     counts,
                     chain,
                     detector,

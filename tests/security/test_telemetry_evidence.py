@@ -25,6 +25,7 @@ import pytest
 
 from agents.policies import AuditLogger, HmacSigner, PolicyEngine
 from agents.policies.execution_approval import ApprovalError, ApprovalLedger, authorize
+from agents.policies.injection_screen import ACTION_CLASS as SCREEN_ACTION_CLASS
 from agents.policies.injection_screen import (
     CHANNELS,
     DEFAULT_RULES_PATH,
@@ -545,26 +546,34 @@ def test_a_record_from_the_previous_engine_is_a_different_detector(tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("decision", "reason_from"),
+    ("decision", "reason_from", "action_class"),
     [
-        ("deny", None),  # not the screen's grammar at all
-        ("deny", "allow"),  # a real "nothing matched" reason claiming a withhold
-        ("allow", "deny"),  # a real "rule matched" reason claiming an admit
-        ("require_approval", "deny"),  # a decision the screen never writes
+        ("deny", None, "read_only"),  # not the screen's grammar at all
+        ("deny", "allow", "read_only"),  # a real "nothing matched" reason claiming a withhold
+        ("allow", "deny", "read_only"),  # a real "rule matched" reason claiming an admit
+        ("require_approval", "deny", "read_only"),  # a decision the screen never writes
+        # A real reason and a decision that agrees with it, on a class the screen never
+        # writes. A selector pinned to ``read_only`` passed this over silently, so the
+        # statement stayed SUPPORTED; the grammar now refuses it like any other mismatch.
+        ("deny", "deny", "containment"),
+        ("allow", "allow", "collection"),
     ],
 )
 def test_a_screen_shaped_record_the_screen_did_not_write_is_unsupported(
-    tmp_path: Path, decision: str, reason_from: str | None
+    tmp_path: Path, decision: str, reason_from: str | None, action_class: str
 ) -> None:
     key = os.urandom(32)
     path = tmp_path / "audit.log"
     audit = _writer(path, key)
     _screen(audit, [_INJECTED, _CLEAN])
     real = {r["decision"]: r["reason"] for r in map(json.loads, path.read_text().splitlines())}
+    assert {r["action_class"] for r in map(json.loads, path.read_text().splitlines())} == {
+        SCREEN_ACTION_CLASS
+    }, "precondition: the writer records one class, the one the grammar requires"
     audit.record(
         actor="kb-answer",
         action=_SCREEN_ACTION,
-        action_class="read_only",
+        action_class=action_class,
         decision=decision,
         reason="r" if reason_from is None else real[reason_from],
     )
@@ -585,6 +594,64 @@ def test_every_channel_the_screen_can_write_is_attributed_to_its_rule(
     stmt = _screen_statement(tmp_path / "audit.log", key)
     assert stmt.status is StatementStatus.SUPPORTED
     assert stmt.counts is not None and stmt.counts.withheld == 1
+
+
+def test_a_refused_approval_naming_a_screen_action_is_still_an_approval(tmp_path: Path) -> None:
+    """The approval rule does not exclude ``screen:``, and must not.
+
+    ``authorize()`` records a refusal as ``"<capability> <target>"`` before it checks
+    the capability, so its caller chooses the action's prefix. With ``screen:``
+    excluded, a refusal whose caller passed a screen action was counted by no rule
+    (measured on 2026-11-23 through this same call). It cannot reach the screen rule
+    instead: that rule selects the two screen actions exactly, and a refusal's action
+    always carries the target after them.
+    """
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    ledger = ApprovalLedger(tmp_path / "ledger.json")
+    for channel in CHANNELS:
+        with pytest.raises(ApprovalError):
+            authorize(
+                "not-a-token",
+                capability=f"screen:prompt_injection.{channel}",
+                target="198.51.100.77",
+                plan_id="plan-1",
+                approvers={},
+                ledger=ledger,
+                audit=audit,
+            )
+    stmts = _statements(tmp_path / "audit.log", key)
+    approval = stmts["PEP-EXEC-APPROVAL"]
+    assert approval.status is StatementStatus.SUPPORTED, approval.reason
+    assert approval.counts is not None and approval.counts.blocked == len(CHANNELS)
+    for rule_id in ("PEP-TOOL-GATE", "PEP-PROMPT-INJECTION"):
+        assert stmts[rule_id].status is StatementStatus.NO_EVIDENCE, rule_id
+
+
+def test_a_forged_record_matching_both_rules_is_refused_by_both(tmp_path: Path) -> None:
+    """With no ``screen:`` exclusion, one forged shape matches the approval and screen rules.
+
+    The approval gate's actor and class with a screen action *exactly* is a record
+    neither writer produces: the gate always appends a target, and the screen always
+    writes ``read_only``. It must fail closed for both rules and be counted by neither,
+    which is what makes dropping the exclusion safe.
+    """
+    key = os.urandom(32)
+    path = tmp_path / "audit.log"
+    audit = _writer(path, key)
+    _screen(audit, [_INJECTED])
+    (real,) = (json.loads(line)["reason"] for line in path.read_text().splitlines())
+    audit.record(
+        actor="approval",
+        action=_SCREEN_ACTION,
+        action_class="containment",
+        decision="deny",
+        reason=real,
+    )
+    stmts = _statements(path, key)
+    for rule_id in ("PEP-EXEC-APPROVAL", "PEP-PROMPT-INJECTION"):
+        assert stmts[rule_id].status is StatementStatus.UNSUPPORTED, rule_id
+        assert stmts[rule_id].counts is None, rule_id
 
 
 # ------------------------------------------------------------ overclaiming
