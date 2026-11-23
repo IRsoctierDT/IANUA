@@ -151,8 +151,11 @@ All notable changes to this project. Versions correspond to git tags.
   of the repository and now says why that still holds: private is not confidential, and the
   repository can be made public again. `docs/IP_AND_LICENSING.md` §5 records that the
   repository was public from its first release until that date, that nothing published
-  before then is withdrawn, and that copies taken then stay Apache-2.0 licensed.
-  `docs/TELEMETRY_EVIDENCE.md` §8 is past tense. Historical `DESIGN.md` §11 rows are unchanged.
+  before then is withdrawn, and that copies taken then stay Apache-2.0 licensed. Its §1–§2
+  now describe a private-by-default repository whose code stays Apache-2.0 for anyone who
+  receives a copy (owner decision, 2026-11-23). How the work reaches a reviewer without
+  access is recorded as an open decision. `docs/TELEMETRY_EVIDENCE.md` §8 is past tense.
+  Historical `DESIGN.md` §11 rows are unchanged.
 
 ### Fixed
 - **The prompt-injection screen no longer misses an invisible character used as a word
