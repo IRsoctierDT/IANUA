@@ -853,7 +853,12 @@ committed allow-list" **for this path only**, for the reason in the second bulle
 - **The destination is declared locally, not committed — by owner decision, and this is
   a real departure.** Phase 1 and stage 7 both said "committed allow-list". The owner
   chose a gitignored `data/egress.local.json` plus `data/pfsense.local.json`, because the
-  repository is public and this section lists internal addresses as sensitive. **The
+  repository was public at the time and this section lists internal addresses as
+  sensitive. **The decision still holds now that the repository is private** (since
+  2026-11-21), because private is not confidential: every collaborator, CI token,
+  installed integration and clone can still read it, and it can be made public again,
+  which publishes its whole history. So internal addresses stay out of it whatever its
+  visibility, and going private is not a reason to commit them. **The
   cost:** a change of destination is not reviewed in a diff. **What bounds it:** the
   address must match in both files and pass the egress validator; the TLS pin means a
   redirected address must still present the one pinned certificate; and the committed

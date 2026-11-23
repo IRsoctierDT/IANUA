@@ -199,12 +199,16 @@ every rule's selector still matches its writer's record shape; and mappings to t
 
 ## 8. A note on intellectual property
 
-The proposal described this mapping as "the core intellectual property of your new service",
-and this repository is public under Apache-2.0. `IP_AND_LICENSING.md` §5 states that publishing
-first is the irreversible step. The engine is built so the two can be separated: it loads any
-map passed with `--map`, and the committed map covers only IANUA's own enforcement points. A
-commercial catalogue of mappings for *third-party* guardrails and clients can live in a private
-repository and be evaluated by this public engine without being disclosed.
+The proposal described this mapping as "the core intellectual property of your new service".
+When it did, this repository was public under Apache-2.0. It has been private since
+2026-11-21, and that withdraws nothing published before then. `IP_AND_LICENSING.md` §5
+records both, and that publishing first is the irreversible step. So the engine is built to
+keep a catalogue apart from it: it loads any map passed with `--map`, and the committed map
+covers only IANUA's own enforcement points. A commercial catalogue of mappings for
+*third-party* guardrails and clients can live in a separate private repository and be
+evaluated by this engine without being disclosed. Being private does not make this
+repository the place for it: a map committed here sits beside its Apache-2.0 `LICENSE`, and
+would be published with the rest of its history if the repository were made public again.
 
 ## Sources
 

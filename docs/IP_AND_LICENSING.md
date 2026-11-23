@@ -9,7 +9,7 @@
 >
 > | | |
 > |---|---|
-> | **Status** | Current as of v2.0.0 |
+> | **Status** | Current as of 2026-11-23 (v2.4.0). The repository was made private on 2026-11-21; §5 records what that does and does not change. §1–§2 still describe an openly readable project, pending an owner decision. |
 > | **Owner** | Repository maintainer (human) |
 > | **Companion docs** | [`LICENSE`](../LICENSE), [`NOTICE`](../NOTICE), [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 > | **Review trigger** | Forming an entity · taking paying work · filing a mark · considering a patent |
@@ -194,10 +194,18 @@ commonly fail.
   jurisdictions — including Europe and China — apply **absolute novelty**: a
   public disclosure before filing generally destroys patentability there
   immediately, with no grace period.
-- **This repository has been public since well before v2.0.0.** Foreign patent
-  rights on anything already published should be treated as gone. A US filing
-  may still be possible for material disclosed within the past year, measured
-  from first public disclosure — an attorney would need to date that precisely.
+- **This repository was public from its first release until 2026-11-21**, when
+  it was made private. Making it private withdraws nothing: everything published
+  before then stays disclosed, so foreign patent rights on it should still be
+  treated as gone. A US filing may still be possible for material disclosed
+  within the past year, measured from first public disclosure — an attorney
+  would need to date that precisely.
+- **Copies taken while it was public stay licensed.** Apache-2.0's §2 copyright
+  grant is "perpetual, worldwide, non-exclusive, no-charge, royalty-free,
+  irrevocable", and its §3 patent grant is the same "(except as stated in this
+  section)". Anyone who obtained a copy before 2026-11-21 keeps those rights to
+  it on the licence's own conditions, as §3.1.1 already records for every
+  published release.
 - **Inventors must be natural persons** under US law; applications are filed by
   inventors and then assigned to an entity if one exists. An entity is not a
   prerequisite for filing.
@@ -211,8 +219,9 @@ software claims face significant subject-matter eligibility risk after
 otherwise let you charge for.
 
 **The one rule to remember:** if something is genuinely patent-worthy, it must
-be **held back from the public repository and filed before disclosure**.
-Publishing first is the irreversible step.
+be **held back from any public disclosure until it is filed**. Publishing first
+is the irreversible step. Keep it out of this repository too: being private now
+does not stop it being made public again, which would publish its whole history.
 
 ---
 
