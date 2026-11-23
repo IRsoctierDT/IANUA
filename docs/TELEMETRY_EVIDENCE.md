@@ -3,9 +3,9 @@
 > | | |
 > |---|---|
 > | **Document** | Design note and auditor guide for `compliance/telemetry.py` |
-> | **Status** | Phase 1 shipped: engine, committed map, CLI. Phases 2–3 below are proposals. |
+> | **Status** | Phases 1 and 2 shipped: engine, committed map (v2), CLI, and the `PEP-PROMPT-INJECTION` rule over the screen's records. Phase 3 below is a proposal. |
 > | **Owner** | Repository maintainer (human) |
-> | **Companion docs** | [`DESIGN.md`](../DESIGN.md) §4 and §11 · [`POLICY_AND_AUDIT.md`](./POLICY_AND_AUDIT.md) · [`IP_AND_LICENSING.md`](./IP_AND_LICENSING.md) |
+> | **Companion docs** | [`DESIGN.md`](../DESIGN.md) §4 and §11 · [`POLICY_AND_AUDIT.md`](./POLICY_AND_AUDIT.md) · [`PROMPT_INJECTION_SCREEN.md`](./PROMPT_INJECTION_SCREEN.md) · [`IP_AND_LICENSING.md`](./IP_AND_LICENSING.md) |
 > | **Purpose** | Turn hash-chained enforcement decisions into one sentence an assessor can test |
 > | **Risk level** | Low — read-only, offline, writes nothing; the risk is *overclaiming*, which the design refuses |
 > | **Skill level required** | Operator: run one CLI. Map author: framework literacy and the shipped writers' record shapes |
@@ -36,9 +36,9 @@ That sentence would not survive an assessor, and the reasons are the specificati
 |---|---|---|
 | **"Measure-3.2"** | MEASURE 3.2 is "risk tracking approaches are considered for settings where AI risks are difficult to assess using currently available measurement techniques or where metrics are not yet available." A block count *is* a metric, so it is the wrong subcategory. | **MEASURE 2.7** (security and resilience evaluated and documented) and **MEASURE 2.4** (behaviour monitored in production). |
 | **"satisfied"** | AI RMF is a voluntary framework of outcome statements; nothing in it is pass/fail. SOC 2 criteria are judged by the auditor. | "Supports (indicative)". The map loader **refuses** "satisf\*", "certif\*", "compliant" and "guarantee\*". |
-| **"blocking 450"** with no denominator | A count with no population cannot be tested. 450 of 500 and 450 of 5,000,000 are different controls. | The enforced population, then blocked / held / allowed, and report-only decisions counted separately. |
+| **"blocking 450"** with no denominator | A count with no population cannot be tested. 450 of 500 and 450 of 5,000,000 are different controls. | The enforced population, then each outcome the control can produce (blocked, withheld, held, allowed), and report-only decisions counted separately. |
 | **No period, no source** | An assessor tests a period, and needs to know the population is complete and unaltered. | A closed `[since, until)` period, refused if retention pruned part of it; the chain head hash and signature status. |
-| **"prompt injection attempts"** | IANUA has no prompt-injection detector today, so nothing records that classification. A block count also says nothing about what the control *missed*. | Only the classification the enforcement point actually records. Every statement states that it is not a detection-rate claim. |
+| **"prompt injection attempts"** | When this sentence was proposed, IANUA had no prompt-injection detector, so nothing recorded that classification. It has one now (`agents/policies/injection_screen.py`), and it records a *rule match*, not an attempt: text that quotes an attack phrase is withheld too, and a paraphrased attack is not. A block count also says nothing about what the control *missed*. | "N **withheld** from the model, M allowed", naming the one detector version that decided the period. The statement says it is neither a count of attempts nor of detections, and not a detection rate. |
 
 What the same evidence reads like once it is honest (the real output format):
 
@@ -102,7 +102,18 @@ fails to load rather than matching everything.
 | Rule | Writer (verified against the shipped code) | Selector | Classification |
 |---|---|---|---|
 | `PEP-TOOL-GATE` | `agents/tools/guarded.py::enforce`: `action="tool:<name>"`, actor suffixed `[report-only]` in report mode | action prefix `tool:` | `allow`→allowed · `deny`→blocked · `require_approval`→held |
-| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `tool:` and `sandbox:` actions other writers use | `allow`→allowed · `deny`→blocked |
+| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `sandbox:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
+| `PEP-PROMPT-INJECTION` | `agents/policies/injection_screen.py::screen`: one record per segment, action `screen:prompt_injection.direct` or `.indirect`, class `read_only`, actor suffixed `[report-only]` in report mode | action exact (both channels), any class; reads its reasons with the `injection_screen` grammar (§3.3), which refuses any class but `read_only` | `allow`→allowed · `deny`→withheld |
+
+A statement lists only the outcomes its rule declares. The approval gate cannot hold an
+action and the screen cannot block one, so neither reports a count it could never have.
+
+The approval rule does not exclude `screen:`, unlike the other writers' prefixes. The
+screen rule selects its two actions exactly, and a refused approval always records
+`"<capability> <target>"`, so no record either writer produces matches both rules.
+Excluding `screen:` would only drop a refusal whose caller named a screen action as the
+capability, which would then be counted by no rule. A forged record that does match both
+is refused by both, as every overlap is.
 
 **Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
 for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not
@@ -121,6 +132,30 @@ security test drives the sandbox's own audit call and asserts that no statement 
 | A matched record has an unknown decision or a naive or unparseable timestamp | UNSUPPORTED | It cannot be classified or placed, and dropping it would change the population. |
 | A record matches two rules | UNSUPPORTED (both) | The map is wrong. Attributing the record to either rule would be a guess. |
 | Verified chain, no enforced decision in the period | NO_EVIDENCE | Never rendered as "0 blocked". Report-only decisions are named. |
+| A record for a rule that reads its reasons has a reason the grammar does not parse, or one that contradicts its decision or its action class | UNSUPPORTED | It was not written by the declared writer, so it is not one of that control's decisions. |
+| Records in the period name more than one detector version | UNSUPPORTED | A count over two detectors describes neither. Split the period where the detector changed. |
+
+### 3.3 Rules that read their reasons
+
+A rule may declare a `reason_grammar` (map version 2). The grammar is a name from a closed
+table in the engine (`REASON_GRAMMARS`), so a map cannot point the engine at a parser that
+does not exist. Today there is one, `injection_screen`, and it calls the screen's own
+`parse_reason()`, the same strict grammar the screen's tests use to prove no content
+reached the chain.
+
+For every in-period record such a rule matches, report-only ones included:
+
+1. The reason must parse in full, and the rest of the record must agree with it: the
+   screen writes `deny` exactly when a rule matched and `allow` exactly when none did,
+   and it writes every record with class `read_only` (`injection_screen.ACTION_CLASS`,
+   read from the writer). Anything else was not written by the screen. This is why the
+   rule selects on the action alone: a selector that pinned the class would pass a
+   wrong-class record over silently, where the grammar refuses it.
+2. The parsed **detector identity**, **engine version** and **ruleset sha256** form the
+   record's detector version. Engine 2 catches inputs engine 1 missed, and a reworded
+   ruleset is a different file, so all three must agree across the period.
+3. A supported statement names that one detector version. It names nothing else from any
+   reason: no matched rule ids, no segment position, and no source label.
 
 ## 4. Implementation and operation
 
@@ -148,9 +183,11 @@ with a key that cannot forge. An HMAC verifier holds the same key that signs.
 
 **Changing the map** is a reviewed diff. Bump nothing for wording changes, because the
 statement names the map's sha256 so any change is visible. Bump `version` only for a schema
-change. To add a rule, first read the writer and record its exact `actor`, `action`,
-`action_class` and `decision` values. Then add a security test that drives the **real**
-writer, as `tests/security/test_telemetry_evidence.py` does for both shipped rules.
+change. Version 2 added `reason_grammar`, which every version 2 rule must state, as `null`
+if it reads no reasons. Version 1 maps, which have no such key, still load. To add a rule,
+first read the writer and record its exact `actor`, `action`, `action_class` and `decision`
+values. Then add a security test that drives the **real** writer, as
+`tests/security/test_telemetry_evidence.py` does for every shipped rule.
 
 ## 5. Risks and residuals
 
@@ -174,20 +211,26 @@ why each rule needs a security test against the real writer.
 
 ## 7. Future enhancements
 
-**Phase 2 — a prompt-injection enforcement point**, which is what the original sentence
-assumed exists. Before any statement may mention prompt injection, the enforcement point must
-record, per decision:
+**Phase 2 — a prompt-injection enforcement point — shipped.** It is
+`agents/policies/injection_screen.py` (see `PROMPT_INJECTION_SCREEN.md`), and the
+`PEP-PROMPT-INJECTION` rule counts its decisions (§3.1, §3.3). It records the four things
+this section required before a statement could mention prompt injection:
 
-1. the **detector identity and version**, so a statement names what classified the input;
-2. the **classification label** (`prompt_injection.direct` / `.indirect`, following the
-   direct/indirect distinction in NIST AI 100-2e2025 — cite the edition, not its taxonomy
-   IDs, which a June 2025 errata changed), as a closed set the map can classify;
-3. the **mode**, enforce or report-only, exactly as `guarded.enforce` marks it;
-4. a **population** record for every input evaluated, not only the blocked ones.
+1. the **detector identity and version**: the detector name, the matching engine's version,
+   and the ruleset's sha256;
+2. the **classification label**, `prompt_injection.direct` or `.indirect`, as a closed set.
+   The labels follow the direct/indirect distinction in NIST AI 100-2e2025, and are chosen
+   by the call site, because that distinction is about the channel the text arrived by and
+   the text cannot reveal it. Cite the edition, not its taxonomy IDs: a June 2025 errata
+   *proposes* changing them, and its corrections are not yet official;
+3. the **mode**, enforce or report-only, marked exactly as `guarded.enforce` marks it;
+4. a **population** record for every segment evaluated, allowed and withheld alike.
 
-The natural place is the RAG retrieval path (`rag/`), where *indirect* injection arrives in
-retrieved documents, and the MCP tool-result path. Neither exists yet, and building it is a
-separate, reviewed change.
+The prompt is not assembled in `rag/`, which is where this section first expected it. It is
+assembled in the two knowledge-base answer scripts, where *indirect* injection arrives in
+retrieved passages, and in the incident report's narrative builder, where it arrives in
+log-derived indicators. The screen sits on both. MCP tool results reach an external
+client's model, not one inside IANUA, so they are not screened here.
 
 **Phase 3 — effectiveness evidence.** Run a labelled corpus against the detector on a schedule,
 record recall and false-positive rate as their own chained records, and let a statement cite
@@ -212,4 +255,5 @@ repository and be evaluated by this public engine without being disclosed.
 - NIST AI RMF Core (subcategory text): <https://airc.nist.gov/airmf-resources/airmf/5-sec-core/>
 - NIST AI RMF Playbook, MEASURE: <https://airc.nist.gov/airmf-resources/playbook/measure/>
 - NIST AI 600-1, *Generative AI Profile* (Jul 2024): <https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf>
-- NIST AI 100-2e2025, *Adversarial Machine Learning: A Taxonomy and Terminology*: <https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-2e2025.pdf>
+- NIST AI 100-2e2025, *Adversarial Machine Learning: A Taxonomy and Terminology of Attacks and Mitigations* (Mar 2025): <https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-2e2025.pdf>
+- NIST CSWP 29, *The NIST Cybersecurity Framework (CSF) 2.0* (Feb 2024), DE.CM-09: <https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf>

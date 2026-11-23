@@ -5,6 +5,32 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Evidence statements for the prompt-injection screen (`PEP-PROMPT-INJECTION`).** The
+  telemetry engine now counts `agents/policies/injection_screen.py`'s decisions: one per
+  screened segment, reported as *withheld from the model* or *allowed*, with report-only
+  decisions counted separately. The statement names the one detector version (detector,
+  engine and ruleset sha256) that decided the period, and nothing else from any record.
+  It refuses a screen-shaped record whose reason the screen's own `parse_reason()` rejects
+  or whose decision contradicts it, and a period whose records name two detector
+  versions; splitting the period at the change is the remedy. Three limits are added in
+  code: a withheld segment is a rule match, not a confirmed attack or attempt; the pinned
+  misses mean no recall is measured; and a decision is one segment, not one request.
+  `compliance/evidence_map.json` moves to version 2, whose rules each declare a
+  `reason_grammar` (`null` or a name from a closed table in the engine); version 1 maps
+  still load. `withheld` is a new outcome, and a statement lists only the outcomes its
+  rule declares, so the approval gate no longer prints "0 held for human approval". The
+  JSON export gains `counts.withheld` and `detector`. See `docs/TELEMETRY_EVIDENCE.md` §3.3.
+- **`PEP-PROMPT-INJECTION` refuses a screen record with the wrong action class, and a
+  refused approval naming a screen action counts as an approval.** Two corrections to the
+  rule above, found in review and measured through the real writers. A record with the
+  screen's action and a real screen reason, but a class the screen never writes, matched
+  no rule under a selector pinned to `read_only`, so the statement stayed supported. The
+  rule now selects on the action alone, and the `injection_screen` grammar refuses any
+  class but the writer's own `ACTION_CLASS`. A grammar now receives a typed `GrammarInput`
+  (reason, decision, class) rather than positional strings. The approval rule's `screen:`
+  exclusion is removed: the two rules could never match the same real record, and the
+  exclusion only dropped a refused `authorize()` call that named a screen action as its
+  capability, which was then counted by no rule.
 - **A prompt-injection enforcement point on both paths that feed a model
   (`agents/policies/injection_screen.py`).** Retrieved passages in
   `scripts/ask_cyber_kb_ollama.py` and `scripts/ask_cyber_kb_chunked_ollama.py`, and the
