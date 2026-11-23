@@ -30,7 +30,7 @@ from dashboard.compliance_view import (
     evidence_rows,
     framework_refs_line,
 )
-from dashboard.escalations import AuditChainError, load_chain_view
+from dashboard.escalations import AuditChainError, anchor_caveat, load_chain_view
 from dashboard.kb_search import search_kb_resilient
 from dashboard.lab_views import render_lab_command_center
 from dashboard.markdown_safety import code_span, inert
@@ -378,6 +378,11 @@ with tab_approvals:
             col_rec.metric("Chain records", view.records)
             col_res.metric("Resolved", view.resolved)
             col_used.metric("Approvals consumed", view.consumed)
+            caveat = anchor_caveat(view)
+            if caveat is not None:
+                # A rotated chain verifies from its checkpoint; say what that
+                # leaves unproven rather than letting "verified" imply more.
+                st.info(caveat)
             if view.pending:
                 st.table(
                     [
@@ -392,7 +397,10 @@ with tab_approvals:
                     ]
                 )
             else:
-                st.success("No escalations awaiting approval — chain verified.")
+                st.success(
+                    "No escalations awaiting approval — "
+                    + ("chain verified." if caveat is None else "active segment verified.")
+                )
 
 with tab_soc:
     log_text = st.text_area(
