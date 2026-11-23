@@ -148,6 +148,16 @@ All notable changes to this project. Versions correspond to git tags.
   made without a client secret, and an `enc` check on ECDH-1PU key unwrapping.
 
 ### Fixed
+- **A refused approval could be counted by the wrong evidence rule, or by none.**
+  `agents/policies/execution_approval.py::authorize` recorded the caller's unchecked capability as
+  the first word of a refusal's audit action, and `compliance/evidence_map.json` tells rules apart by
+  that prefix. So `tool:read_kb` was counted as a tool-gate block, and `sandbox:x` and `containment:x` by
+  no rule (measured through the real gate). A refusal now begins with a listed capability or
+  `invalid-capability`, and the requested value is kept, bounded and escaped, in `reason`. A lone
+  surrogate in the token, capability or target no longer stops the refusal from being recorded: it used
+  to raise `UnicodeEncodeError` from the audit write. The shipped CLI already limited `--capability`, so
+  the first defect needed a direct Python caller. `tests/security/test_approval_refusal_attribution.py`
+  pins both.
 - **The prompt-injection screen no longer misses an invisible character used as a word
   separator (`agents/policies/injection_screen.py`, engine 2).** Stripping a zero-width
   space, word joiner, soft hyphen, variation selector or combining mark *between* two words
