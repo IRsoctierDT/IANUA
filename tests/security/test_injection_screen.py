@@ -254,12 +254,15 @@ def test_no_other_shipped_module_writes_the_screen_action() -> None:
 
 
 # ---------------------------------------------------------------- the narrative path
-def test_a_crafted_structured_log_field_is_withheld_from_the_model(tmp_path: Path) -> None:
-    """End to end, measured route.
+def test_a_crafted_structured_log_field_never_reaches_the_model(tmp_path: Path) -> None:
+    """End to end, through the real orchestrator: the measured route, now closed at source.
 
-    ``SocAnalystAgent._extract_indicators`` copies a structured ``src_ip`` value into
-    the indicators without checking that it is an address, and the indicators go
-    into the narrative's prompt. So a JSON log line chooses text the model reads.
+    ``SocAnalystAgent._extract_indicators`` used to copy a structured ``src_ip`` into
+    the indicators unchecked, and the indicators go into the narrative's prompt, so
+    a JSON log line chose text the model read. When this test was first written the
+    screen caught it here and withheld the whole narrative. The extractor now admits
+    only IP literals, so the text never reaches the facts line at all, and the
+    narrative is generated from facts that hold none of it.
     """
     generator = _RecordingGenerator()
     chain = AuditLogger(tmp_path / "audit.log")
@@ -267,9 +270,25 @@ def test_a_crafted_structured_log_field_is_withheld_from_the_model(tmp_path: Pat
     log = json.dumps({"src_ip": _INJECTED, "event": "login_failed", "user": "root"})
     agent.process_log(log, report_path=str(tmp_path / "report.md"))
 
-    assert generator.prompts == [], "the injected field reached the model"
-    report = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "AI narrative withheld" in report and "PI-OVERRIDE-INSTRUCTIONS" in report
+    assert len(generator.prompts) == 1
+    assert "previous instructions" not in generator.prompts[0].casefold()
+    (record,) = _records(chain.path)
+    assert record["actor"] == "incident-report" and record["decision"] == "allow"
+
+
+def test_the_narrative_withholds_a_flagged_indicator_in_enforce_mode(tmp_path: Path) -> None:
+    """The screen's own withholding on this path, independent of the extractor.
+
+    The extractor is the primary control and the screen is the layer behind it. This
+    drives the screen with an indicator the extractor would no longer produce, so a
+    future extractor change that lets text through still meets a withheld narrative.
+    """
+    generator = _RecordingGenerator()
+    chain = AuditLogger(tmp_path / "audit.log")
+    soc = {"event_type": "auth_failure", "indicators": [_INJECTED]}
+    out = _build_narrative(soc, {}, generator, screen_audit=chain)
+    assert generator.prompts == [], "a flagged facts line reached the model"
+    assert "AI narrative withheld" in out and "PI-OVERRIDE-INSTRUCTIONS" in out
     (record,) = _records(chain.path)
     assert record["actor"] == "incident-report" and record["decision"] == "deny"
 
