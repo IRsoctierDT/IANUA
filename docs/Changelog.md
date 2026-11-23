@@ -157,6 +157,17 @@ All notable changes to this project. Versions correspond to git tags.
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
 ### Changed
+- **Three more files no longer say the repository is public, and two CI features it relied
+  on are recorded as not working since it went private on 2026-11-21.**
+  `agents/tools/pfsense_live.py` keeps the firewall's address in gitignored local files and
+  now says why that still holds: private is not confidential. `.github/workflows/scorecard.yml`'s
+  header records that every Scorecard run on `main` since the switch fails ("Resource not
+  accessible by integration"), and that a user-owned private repository cannot use code
+  scanning even once that is fixed. `docs/HARDENING_ROADMAP.md` §4 records, citing GitHub's
+  documentation, that artifact attestations need GitHub Enterprise Cloud on a private
+  repository, so CI and `release.yml` now skip both attestation steps while still reporting
+  success. Comments and docs only: no workflow, guard or control changed, and each fix is left
+  to the owner.
 - **`scripts/check_locks.py` checks lock integrity, not only versions.** Every line must be a
   comment, a `name==version [; marker]` pin or a `--hash=sha256:` line; every pin must be
   hashed; every hash must be one `uv.lock` records. An `--extra-index-url`, `--find-links`,
