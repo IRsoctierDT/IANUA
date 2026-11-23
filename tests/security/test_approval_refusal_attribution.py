@@ -13,8 +13,8 @@ capability or the target went further: the audit write raised
 ``UnicodeEncodeError``, so the refusal was recorded nowhere.
 
 Each test drives the **real** writer, following
-``tests/security/test_telemetry_evidence.py``; that file is not edited here
-because an open pull request (#360) edits it. The attribution test runs
+``tests/security/test_telemetry_evidence.py``; they live in their own file
+because #360 was editing that one when they were written. The attribution test runs
 against the shipped map **and** against a map in which every prefix a caller
 tried is claimed by another rule, so it holds whatever prefixes later writers
 take, not only the ones the map names today.
@@ -61,7 +61,7 @@ CAPABILITY_CASES = {
     "listed": "isolate_host",  # PEP-EXEC-APPROVAL blocked (correct)
     "tool-gate-prefix": "tool:read_kb",  # PEP-TOOL-GATE blocked
     "sandbox-prefix": "sandbox:x",  # no rule
-    "screen-prefix": "screen:prompt_injection.direct",  # no rule once #360 merges
+    "screen-prefix": "screen:prompt_injection.direct",  # no rule under #360's first-draft exclusion
     "containment-prefix": "containment:x",  # no rule
 }
 
@@ -82,7 +82,7 @@ def _hardened_map() -> EvidenceMap:
 
     Each claim is a clone of ``PEP-TOOL-GATE``, the loosest selector shipped
     (any actor, any class), and the approval rule excludes it, which is what
-    #360 does for ``screen:``. A writer that let its caller choose its prefix
+    #360 first proposed for ``screen:``. A writer that let its caller choose its prefix
     is misattributed under this map for every case, not only ``tool:``.
     """
     raw = json.loads(DEFAULT_MAP_PATH.read_text(encoding="utf-8"))
