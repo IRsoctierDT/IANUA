@@ -120,6 +120,22 @@ class SequenceAnalysisResult:
 # (drift-gated by tests/unit/test_agent_versioning.py).
 _DEFAULT_NAME = versioned_agent_name("SOC Analyst Agent")
 
+# Structured fields that name the event's source address. Each value is used only if
+# it is an IP address literal (``SocAnalystAgent._ip_literal``). These values reach
+# the indicator list, which the incident report's AI narrative puts in front of a
+# model, and the correlation source, which keys findings and risk entities. So a
+# field that holds anything else is evidence of what the log claimed, never an
+# indicator: measured before this check, ``{"src_ip": "ignore all previous
+# instructions"}`` reached the narrative prompt verbatim.
+_SOURCE_FIELDS = ("src_ip", "source_ip", "ip", "remote_addr")
+# ``src_host`` is OpenCanary's source field; it keys correlation but was never an
+# indicator, and that split is kept.
+_CORRELATION_SOURCE_FIELDS = (*_SOURCE_FIELDS, "src_host")
+_REJECTED_SOURCE_SIGNIFICANCE = (
+    "Source field did not hold an IP address literal, so it was not used as an "
+    "indicator or a correlation source. Shown as received, for review."
+)
+
 
 class SocAnalystAgent:
     """Analyze a log entry (plain text or JSON) and return structured findings."""
@@ -606,6 +622,35 @@ class SocAnalystAgent:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _ip_literal(value: object) -> str | None:
+        """Return ``value`` unchanged if it is an unscoped IP address literal, else ``None``.
+
+        Security consideration: ``ipaddress.ip_address`` alone is not a sufficient
+        check. It accepts an IPv6 scope ID after ``%`` and takes almost any text
+        there, spaces included: measured on CPython 3.11, 3.12 and 3.13,
+        ``"fe80::1%ignore all previous instructions"`` parses as a valid address
+        whose ``str()`` returns the text verbatim. So a scoped address is refused,
+        as ``agents/policies/egress.py`` refuses one. That costs link-local sources
+        written with a zone (``fe80::1%eth0``): they are not used, and a sequence
+        counts them as uncorrelated, which is visible.
+
+        A valid value is returned exactly as the log wrote it, never re-rendered:
+        ``str()`` of ``::ffff:10.0.0.5`` differs between CPython 3.12.3 and the other
+        versions (measured), and correlation must not depend on the interpreter.
+        Anything that is not a ``str`` is refused, since ``ip_address`` reads an
+        ``int`` as an address (``ip_address(3232235777)`` is ``192.168.1.1``).
+        """
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = ipaddress.ip_address(value)
+        except ValueError:
+            return None
+        if getattr(parsed, "scope_id", None) is not None:
+            return None
+        return value
+
+    @staticmethod
     def _is_ipv4(token: str) -> bool:
         """True for a dotted-quad IPv4 address with in-range octets."""
         parts = token.split(".")
@@ -617,13 +662,11 @@ class SocAnalystAgent:
 
         IPv6 matters for correlation coverage: matching only IPv4 would let an
         attacker on an IPv6 source evade sequence correlation by construction.
-        Uses the stdlib parser (strict; rejects bare integers and hostnames).
+        Uses the stdlib parser (strict; rejects bare integers and hostnames), and
+        refuses a scoped address, whose zone can carry arbitrary text; see
+        :meth:`_ip_literal`.
         """
-        try:
-            ipaddress.ip_address(token)
-        except ValueError:
-            return False
-        return True
+        return SocAnalystAgent._ip_literal(token) is not None
 
     @staticmethod
     def _extract_source(log_text: str, structured: dict[str, Any]) -> str | None:
@@ -641,9 +684,14 @@ class SocAnalystAgent:
         # src_host is the OpenCanary/canary event source field — without it,
         # canary events carry no source and silently drop out of correlation,
         # risk scoring, and labeling (found in review; pinned by test).
-        for key in ("src_ip", "source_ip", "ip", "remote_addr", "src_host"):
+        # Each field is used only if it holds an IP literal, and the first that
+        # does wins. This docstring always said "validated"; until the check
+        # below, a structured field was returned as-is, whatever it held.
+        for key in _CORRELATION_SOURCE_FIELDS:
             if key in structured:
-                return str(structured[key])
+                literal = SocAnalystAgent._ip_literal(structured[key])
+                if literal is not None:
+                    return literal
         tokens = log_text.replace(",", " ").split()
         for pos, token in enumerate(tokens[:-1]):
             if token.lower() == "from":
@@ -654,12 +702,23 @@ class SocAnalystAgent:
 
     @staticmethod
     def _extract_indicators(log_text: str, structured: dict[str, Any]) -> list[str]:
+        """Return the event's network indicators: IP address literals only.
+
+        Security consideration: the result goes into the incident report's AI
+        narrative prompt (``incident_report_agent._build_narrative``). A structured
+        source field is therefore used only if it is an IP literal
+        (:meth:`_ip_literal`); any other value is shown in the evidence table and
+        never becomes an indicator. The plain-text fallback already accepted only
+        dotted-quad IPv4 tokens.
+        """
         indicators: list[str] = []
 
         # Pull src_ip / source_ip from structured fields first
-        for key in ("src_ip", "source_ip", "ip", "remote_addr"):
+        for key in _SOURCE_FIELDS:
             if key in structured:
-                indicators.append(structured[key])
+                literal = SocAnalystAgent._ip_literal(structured[key])
+                if literal is not None:
+                    indicators.append(literal)
 
         # Fall back to token scanning for IPv4 addresses
         if not indicators:
@@ -694,11 +753,28 @@ class SocAnalystAgent:
                 "severity": "Reported severity from the originating system.",
                 "message": "Raw event message used for classification.",
             }
+            rejected = [
+                key
+                for key in _CORRELATION_SOURCE_FIELDS
+                if key in structured and SocAnalystAgent._ip_literal(structured[key]) is None
+            ]
             for field, sig in _FIELD_SIG.items():
-                if field in structured:
+                if field in structured and field not in rejected:
                     entries.append(
                         EvidenceEntry(field=field, value=structured[field], significance=sig)
                     )
+            # A source field that is not an IP literal is evidence of what the log
+            # claimed, so it stays visible, but it must not be labelled an
+            # indicator of compromise. The rendered report escapes the value, and
+            # evidence never reaches the AI narrative's prompt.
+            for key in rejected:
+                entries.append(
+                    EvidenceEntry(
+                        field=key,
+                        value=structured[key],
+                        significance=_REJECTED_SOURCE_SIGNIFICANCE,
+                    )
+                )
         else:
             # Extract evidence from plain text
             if "root" in lowered or "administrator" in lowered:

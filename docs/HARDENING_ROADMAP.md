@@ -198,7 +198,10 @@ restarting from the seeds each week.
 
 ## 4. Signed SBOM + dependency provenance attestation in CI — implemented
 
-**Status.** Implemented and verified on the public repo. On push to `main` the `build` job
+**Status.** Implemented, and verified while the repository was public. **Suspended since
+2026-11-21**, when the repository went private: both attestation steps are now skipped, so
+neither `main` nor a release carries attestations (see the note under **Approach**). Where the
+feature is available, on push to `main` the `build` job
 produces both a **signed SBOM attestation** (`actions/attest`, explicit CycloneDX predicate) and a
 **SLSA build-provenance attestation** (`actions/attest-build-provenance`), keyless via GitHub
 OIDC. Verified end-to-end with `gh attestation verify` (SBOM predicate `https://cyclonedx.org/bom`;
@@ -260,7 +263,20 @@ so consumers can confirm what was built, from which sources, by which workflow.
   **sigstore/cosign** using GitHub OIDC (`id-token: write`) — no long-lived keys.
 - Attest both the SBOM and the build artifact; publish attestations alongside releases.
 - Note: GitHub's attestation API rejects user-owned **private** repos (already handled by a skip
-  guard in CI). This repo is public, so keyless attestation is available on `main`.
+  guard in CI). GitHub's documentation states the plan rule: "If you are on a GitHub Free,
+  GitHub Pro, or GitHub Team plan, artifact attestations are only available for public
+  repositories. To use artifact attestations in private or internal repositories, you must be
+  on a GitHub Enterprise Cloud plan." ([Using artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations);
+  the sentence is `data/reusables/gated-features/attestations.md` in `github/docs`, read at
+  `9a7087e` on 2026-11-23.) This repo was public until 2026-11-21, and keyless attestation ran
+  on `main` until then: both steps succeeded in the `build` job of CI run #976 on 2026-11-20.
+  Since 2026-11-21 it is a private repository owned by a user account, so the guard **skips**
+  both steps and the job still reports success: both were skipped in CI run #1008 on
+  2026-11-22. Nothing fails, so nothing alerts. `release.yml` uses the same guard and copies a
+  bundle into the release only if one exists, so a release cut now would publish without
+  attestation bundles and pass its own asset check. Restoring attestation is an owner decision
+  (make the repository public again, or move it to an organization on GitHub Enterprise Cloud);
+  disabling or loosening the guard would not, since the API refuses this repository class.
 
 **Acceptance criteria.**
 - CI produces a signed SBOM attestation and a build-provenance attestation on release/`main`.

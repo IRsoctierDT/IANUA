@@ -17,9 +17,14 @@ The order of checks for :meth:`PfSenseLive.send`, each fail-closed:
    the ``run_retention.py --apply`` shape, reviewable in a diff.
 2. **Declared destination.** The firewall's address and port must be declared
    in the egress allow-list (by owner decision, the gitignored
-   ``data/egress.local.json``, because §5 treats internal addresses as sensitive
-   and this repository is public) **and** in ``data/pfsense.local.json``.
-   Neither file alone is sufficient.
+   ``data/egress.local.json``, because §5 treats internal addresses as
+   sensitive) **and** in ``data/pfsense.local.json``. Neither file alone is
+   sufficient. The decision was made while this repository was public, and it
+   still holds now that it is private (since 2026-11-21), because private is
+   not confidential: every collaborator, CI token, installed integration and
+   clone can still read it, and it can be made public again, which publishes
+   its whole history. So internal addresses stay out of the repository
+   whatever its visibility.
 3. **Signed approval.** A :class:`VerifiedApproval`, used once here and still
    unexpired; the request is derived from it by
    :meth:`agents.tools.pfsense.PfSenseDryRun.prepare`, so it cannot name
@@ -106,7 +111,8 @@ PROBE_LABEL = "pfsense:probe"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: Gitignored local declarations (owner decision: internal addresses stay out
-#: of the public repository).
+#: of the repository whatever its visibility; see check 2 in the module
+#: docstring for why going private does not change that).
 DEFAULT_LOCAL_CONFIG = _REPO_ROOT / "data" / "pfsense.local.json"
 DEFAULT_LOCAL_EGRESS = _REPO_ROOT / "data" / "egress.local.json"
 
