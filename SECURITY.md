@@ -69,10 +69,14 @@ Critical findings (CVSS ≥ 9.0) will be prioritized for an expedited patch.
 - **Fuzzing**: Atheris fuzzes the parsers that read untrusted input on pull
   requests that touch them and weekly (`.github/workflows/fuzz.yml`); Hypothesis
   property tests cover the tool input validators in the main test suite
-- **Supply-chain posture**: OpenSSF **Scorecard** weekly and on every push to
-  `main`, reporting into Code scanning. Results are deliberately **not**
-  published to the public OpenSSF API, so there is no Scorecard badge and no
-  entry in the public dataset (`.github/workflows/scorecard.yml`)
+- **Supply-chain posture**: OpenSSF **Scorecard** (`.github/workflows/scorecard.yml`),
+  **run by hand only** while the repository is private (owner decision,
+  2026-11-24). On a private repository owned by a user account it fails before
+  analysis, and Code scanning, where it reports, is not available there. The
+  workflow header has the measurements. Results are never published to the
+  OpenSSF API (`publish_results: false`), so there is no Scorecard badge. That
+  flag does not decide whether the repository is in OpenSSF's public dataset,
+  which follows its visibility.
 - **Tamper-evident audit**: hash-chained JSONL audit log with rotation,
   checkpoint anchoring, and HMAC or Ed25519 head signing; standalone
   read-only verifier (`scripts/audit_verify.py`) with fail-closed exit codes
