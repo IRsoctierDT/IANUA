@@ -117,25 +117,14 @@ WRITE_GRANTS: dict[tuple[str, str], dict[str, str]] = {
     ("scorecard.yml", "code-scanning"): {
         "security-events": "upload the Scorecard SARIF to Code scanning",
     },
-    ("penthera.yml", "deps"): {
-        "pull-requests": "one PR comment with the capability diff, updated in place",
-        "security-events": "upload the Penthera SARIF to Code scanning",
-    },
-    ("penthera.yml", "agents"): {
-        "security-events": "upload the Penthera SARIF to Code scanning",
-    },
 }
 
 
 #: Checkouts allowed to persist the job token, and why. Anything else fails, and
 #: an entry whose checkout no longer persists fails too. Keyed (workflow, job).
-PERSISTED_CHECKOUTS: dict[tuple[str, str], str] = {
-    ("penthera.yml", "deps"): (
-        "owner decision 2026-11-21: the repository went private, and the third-party "
-        "action's own base fetch needs a credential. The cost is recorded in the "
-        "workflow header, security/third-party-actions.json and DESIGN.md section 11."
-    ),
-}
+#: Empty since 2026-11-24: its one entry, Penthera's ``deps`` job, went when the
+#: owner removed that workflow. An empty map means no checkout may persist.
+PERSISTED_CHECKOUTS: dict[tuple[str, str], str] = {}
 
 #: A ``git`` subcommand that talks to a remote. Matched per non-comment line.
 _GIT_NETWORK = re.compile(r"\bgit\b.*\b(fetch|pull|push|clone|ls-remote)\b")

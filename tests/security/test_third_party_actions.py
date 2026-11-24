@@ -811,8 +811,7 @@ def test_a_hook_declaration_is_not_mistaken_for_a_review() -> None:
     """``execution`` is measured; it must not smuggle verified-sounding claims.
 
     ``astral-sh/setup-uv`` carries a ``post:`` hook that runs after the job with
-    the same token, and the penthera record verifies the *absence* of such a
-    hook — so the property matters here. Declaring the hook records a fact; it
+    the same token, so the property matters here. Declaring the hook records a fact; it
     does not promote the entry out of ``accepted_unreviewed``.
     """
     for name, entry in _records_by_action().items():

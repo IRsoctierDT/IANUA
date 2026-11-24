@@ -989,15 +989,16 @@ pinned and bounded but unread — recording such an entry as reviewed would asse
 never measured, so the gate requires it to claim nothing verified. The gain is that the
 debt is enumerable, not that it is gone.
 
-**All four entries now read `reviewed`** (2026-11-05). Three were promoted that day, each
-read at its pinned SHA. The debt that status tracked is therefore discharged, and this
+**All four entries read `reviewed`** as of 2026-11-05. Three were promoted that day, each
+read at its pinned SHA. There are three entries now: `danoszz/penthera`'s record was
+removed with its workflow on 2026-11-24, by owner decision. The debt that status tracked is therefore discharged, and this
 paragraph is updated rather than left asserting three unread entries — a charter that
 describes a state the tree has left is the drift §8's branch-protection table was written
 to stop.
 
 **What a review establishes, stated because "reviewed" is the stronger-sounding word.** It
-is provenance and blast radius, not safety. Every one of the four names what was *not* read,
-and for all four that includes the bundle or image the action actually executes: a Docker
+is provenance and blast radius, not safety. Every one of the remaining three names what was
+*not* read, and for all three that includes the bundle or image the action actually executes: a Docker
 action's image is its code and cannot be read from here, and a node action's `dist/` bundle
 is minified vendor output. Three findings came out of those reviews and are recorded rather
 than fixed, because each is an owner decision and not a defect: `gitleaks-action` is

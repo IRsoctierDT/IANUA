@@ -22,9 +22,10 @@
     "bounded, but nobody has read it. That distinction is the point of this file",
     "-- seeding every entry as 'reviewed' would assert what was never measured.",
     "",
-    "All four entries now read 'reviewed' (2026-11-05). That is NOT a claim that",
+    "danoszz/penthera's record was removed with its workflow on 2026-11-24 (owner decision).",
+    "All three entries read 'reviewed' (2026-11-05). That is NOT a claim that",
     "the vendor code is benign: every record names what was not read, and for all",
-    "four that includes the bundle or image the action actually executes. What a",
+    "three that includes the bundle or image the action actually executes. What a",
     "review establishes is provenance and blast radius, not safety. The status",
     "exists so the next reader can tell a measurement from an assumption, and",
     "'accepted_unreviewed' remains the correct status for anything added later",
@@ -53,46 +54,6 @@
     "scripts/check_action_image_digest.py at run time, before any registry is asked."
   ],
   "actions": [
-    {
-      "action": "danoszz/penthera",
-      "status": "reviewed",
-      "reviewed_version": "2.2.0",
-      "reviewed_sha": "a9bbcab41d7c016d6cd333c7e50b2cf76f0b7a09",
-      "reviewed_in": "#320 (owner accepted 2.2.0 on 2026-11-05; the review itself is recorded here)",
-      "reason": "Dependency capability diff on every pull request; agent-config audit by manual dispatch only.",
-      "execution": {
-        "using": "composite",
-        "entrypoint": "inline steps in action.yml",
-        "hooks": [],
-        "pinned_by_sha": true,
-        "measured_on": "2026-11-05"
-      },
-      "properties_verified": [
-        "runs.using is composite: no Docker image, no JS entrypoint",
-        "no pre: or post: hooks",
-        "inputs reach the shell only through env:, never ${{ }} inside run:",
-        "base-ref is allow-listed against option injection before git sees it",
-        "--end-of-options on every git call",
-        "the nested github/codeql-action/upload-sarif is itself SHA-pinned",
-        "the comment script's API calls are scoped to repos/$GITHUB_REPOSITORY/issues/",
-        "mode: deps performs no package-registry fetch; the npm ci is in the agents branch only",
-        "exactly one runtime dependency (yaml)"
-      ],
-      "not_reviewed": [
-        "bin/penthera.js and the bundled scanner it runs -- thousands of lines of bundled JavaScript. Neither #305's review of 1.9.0 nor this one audited it, and this record does not claim otherwise. What bounds it is the list below, not a reading of the code."
-      ],
-      "bounded_by": [
-        "fail-on: none, so findings never fail the step",
-        "the workflow is not one of \u00a78's required checks",
-        "two write grants only (pull-requests for one comment, security-events for one SARIF upload)",
-        "the agents checkout does not persist credentials. The deps checkout DOES, by owner decision on 2026-11-21 after the repository went private, so the base fetch authenticates. Cost: the Run Penthera step -- the unreviewed bin/penthera.js bundle, which before received no token (only the comment step and upload-sarif did) -- can read a token with pull-requests: write and security-events: write from .git/config. The credential-free alternative, fetch-depth: 0, was offered and declined. tests/security/test_penthera_boundary.py and test_workflow_permissions.py pin the exemption to this one checkout",
-        "mode: scan is structurally excluded and mode: agents is reachable only by manual dispatch",
-        "penthera-version asserts 2.2.0, so a re-pointed ref fails closed -- a vendor-supplied layer",
-        "tests/security/test_penthera_boundary.py",
-        "tests/security/test_third_party_actions.py, which fails if this pin's major moves past 2"
-      ],
-      "notes": "Reviewed at a9bbcab4 on 2026-11-05 by reading action.yml at that commit, verified as the commit the v2.2.0 tag names. All nine properties #305 established for 1.9.0 still hold, and two tightened: base-ref now also refuses `..` ranges, and the action exits 2 when it wrote no report rather than passing silently. Upstream changed nine exit codes in 2.2.0; for this repository's usage (mode: deps, fail-on: none, non-required job) they only make the job more likely to go red, which is the safe direction. The jump was two majors, 1.9.0 to 2.2.0; Dependabot's #314 proposed it bundled with a setup-uv patch and was closed unmerged, and #316 has since moved majors out of the group so the next one arrives alone."
-    },
     {
       "action": "astral-sh/setup-uv",
       "status": "reviewed",
@@ -128,7 +89,7 @@
         "uv is pinned to an exact version (0.13.7) with a checksum sourced from github.com while the artifact is served by releases.astral.sh, so CI verifies across origins on every run; tests/security/test_uv_toolchain_pin.py fails if either input is dropped or malformed",
         "the only thing run with the installed uv is `uv lock --check`; scripts/check_locks.py independently verifies the exported pip locks against uv.lock"
       ],
-      "notes": "Reviewed at the pinned SHA on 2026-11-05 (#324), and CORRECTED in #325. #324 recorded that it 'claims no verification, in either direction' because the bundle was unread -- honest then, and answered by measurement since: the action DOES validate by default, but only from its bundled table or the manifest, and the bundled table stops at uv 0.13.6 while `latest` resolved 0.13.7. So the real gap was never 'no verification'; it was that an unpinned version systematically lands on the path where the expected hash is served by the same host as the artifact -- or, with no manifest hash, on the path that validates nothing. Both halves are closed by pinning the version AND supplying our own checksum from a different origin; neither input works without the other. The post: hook remains unread, which the penthera record verifies the absence of."
+      "notes": "Reviewed at the pinned SHA on 2026-11-05 (#324), and CORRECTED in #325. #324 recorded that it 'claims no verification, in either direction' because the bundle was unread -- honest then, and answered by measurement since: the action DOES validate by default, but only from its bundled table or the manifest, and the bundled table stops at uv 0.13.6 while `latest` resolved 0.13.7. So the real gap was never 'no verification'; it was that an unpinned version systematically lands on the path where the expected hash is served by the same host as the artifact -- or, with no manifest hash, on the path that validates nothing. Both halves are closed by pinning the version AND supplying our own checksum from a different origin; neither input works without the other. The post: hook remains unread."
     },
     {
       "action": "gitleaks/gitleaks-action",

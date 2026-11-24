@@ -202,6 +202,15 @@ All notable changes to this project. Versions correspond to git tags.
   access is recorded as an open decision. `docs/TELEMETRY_EVIDENCE.md` §8 is past tense.
   Historical `DESIGN.md` §11 rows are unchanged.
 
+### Removed
+- **Penthera (`danoszz/penthera`) is removed, by owner decision.** `.github/workflows/penthera.yml`,
+  `tests/security/test_penthera_boundary.py`, its record in `security/third-party-actions.json`, its write
+  grants and its persisted-token exemption in `tests/security/test_workflow_permissions.py`, and its
+  concurrency entry are gone. Once the repository went private, keeping it meant either giving the
+  unreviewed vendor bundle a write-scoped token (#356) or reversing that decision (#358). It was
+  report-only and not a required check, so no merge gate is lost. Re-adding it fails four security tests
+  until it is reviewed again. `PERSISTED_CHECKOUTS` is now empty: no checkout may persist the token.
+
 ### Fixed
 - **A refused approval could be counted by the wrong evidence rule, or by none.**
   `agents/policies/execution_approval.py::authorize` recorded the caller's unchecked capability as
