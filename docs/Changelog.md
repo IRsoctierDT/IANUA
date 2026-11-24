@@ -239,6 +239,18 @@ All notable changes to this project. Versions correspond to git tags.
   until it is reviewed again. `PERSISTED_CHECKOUTS` is now empty: no checkout may persist the token. Its
   two rules are driven against planted maps, including #359's YAML 1.1 test, which used Penthera's
   exemption as its fixture.
+- **`@google/design.md` is removed, by owner decision, because an override pinning zod would not have
+  fixed the advisory.** Its latest release, 0.4.0, declares `zod ^3.24.0`, and every zod 3.x is affected by
+  GHSA-mrhx-c7xc-m3w5 (high: array parsing collects issues with no cap and can exhaust memory; fixed only
+  in 4.6.6). An `overrides` entry pinning zod 4.6.7 cleared `npm audit`, but the CLI's `dist/index.js` and
+  `dist/linter/index.js` each compile zod in and import nothing from `node_modules`. Measured: `lint` and
+  `export` output was byte-identical with `node_modules/zod` deleted. The override would have closed the
+  alert, left the vulnerable code running, and listed a zod in the SBOM that never runs. The tool also did
+  nothing useful here: `DESIGN.md` has no YAML token front matter, so `lint` only warned and `export` wrote
+  an empty theme. The three `design:*` npm scripts go with it. `package-lock.json` now holds only the root
+  package, `npm.cdx.json` is empty, and the merged SBOM lists 140 components. `tailwind.theme.json` and
+  `theme.css` stay as the last exported tokens. Re-adding the CLI needs a release built on zod 4.6.6 or
+  later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
 - **A refused approval could be counted by the wrong evidence rule, or by none.**

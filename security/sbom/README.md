@@ -13,7 +13,7 @@
 
 This directory holds a [CycloneDX](https://cyclonedx.org/) SBOM covering the
 repository's **two package ecosystems** — Python and npm. The merged document
-(`sbom.cdx.json`) inventories **230 components** (138 Python + 92 npm) and, at
+(`sbom.cdx.json`) inventories **140 components** (140 Python + 0 npm) and, at
 generation time, **0 known vulnerabilities** per the public PyPI/OSV advisory
 databases.
 
@@ -24,8 +24,12 @@ NVIDIA CUDA runtime stack that `torch` pulls in on Linux (`nvidia-*`, `triton`) 
 real, shipped, security-relevant components a macOS resolution would omit. The
 SBOM is generated with `pip-audit --disable-pip`, which reads the pinned file
 directly (no resolver), so generation is **deterministic and platform-independent**
-and byte-for-byte reproducible for a fixed timestamp. All 92 npm components are
-`dev` build tooling (none ship at runtime); declared Python *runtime* deps are empty.
+and byte-for-byte reproducible for a fixed timestamp. The npm half is currently
+**empty**. Its only dependency was the `@google/design.md` dev CLI, which was removed
+on 2026-11-24 because it ships with a vulnerable zod compiled into its own bundle,
+where no override can reach it (`DESIGN.md` §11). The npm pipeline is kept, so a
+dependency added later is inventoried automatically. Declared Python *runtime* deps
+are empty.
 
 > A `pip-audit` run against the maintainer's **shared** pyenv environment
 > reported 168 vulnerabilities — every one traced to stale/ambient packages
@@ -42,11 +46,11 @@ and byte-for-byte reproducible for a fixed timestamp. All 92 npm components are
 | File | Format | Scope | Source |
 |---|---|---|---|
 | `../../uv.lock` | uv lock (TOML) | **source of truth** — universal, hashed, all extras (143 pkgs) | `uv lock` from `pyproject.toml` |
-| `requirements.lock` | pip requirements (hashed) | 138 Linux/3.12 deps (every extra: `[dev,dashboard,fuzz]`, incl. CUDA); every hash is one `uv.lock` records | `scripts/refresh_locks.py` (constrained `uv pip compile --no-build`, hashes restricted to `uv.lock`) |
+| `requirements.lock` | pip requirements (hashed) | 140 Linux/3.12 deps (every extra: `[dev,dashboard,fuzz]`, incl. CUDA); every hash is one `uv.lock` records | `scripts/refresh_locks.py` (constrained `uv pip compile --no-build`, hashes restricted to `uv.lock`) |
 | `requirements-dev.lock` | pip requirements (hashed) | 60 SHA-256 hash-pinned `[dev]` tools | `scripts/refresh_locks.py` (`uv export --extra dev`) |
-| `python.cdx.json` | CycloneDX 1.4 | 138 Python components | `pip-audit --disable-pip -r requirements.lock` |
-| `npm.cdx.json` | CycloneDX 1.5 | 92 npm components | `package-lock.json` (offline) |
-| `sbom.cdx.json` | CycloneDX 1.5 | **Merged** 230 components | both, via `generate_sbom.py` |
+| `python.cdx.json` | CycloneDX 1.4 | 140 Python components | `pip-audit --disable-pip -r requirements.lock` |
+| `npm.cdx.json` | CycloneDX 1.5 | 0 npm components (none declared since 2026-11-24) | `package-lock.json` (offline) |
+| `sbom.cdx.json` | CycloneDX 1.5 | **Merged** 140 components | both, via `generate_sbom.py` |
 
 **`uv.lock` (repo root) is the dependency source of truth.** It is the universal,
 hashed resolution of `pyproject.toml`; CI fails closed via `uv lock --check` if

@@ -4,12 +4,6 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "design:lint": "npx @google/design.md lint DESIGN.md",
-    "design:export:tailwind": "npx @google/design.md export --format json-tailwind DESIGN.md > tailwind.theme.json",
-    "design:export:css": "npx @google/design.md export --format css-tailwind DESIGN.md > theme.css",
     "docs:generate": "python scripts/generate_docs_from_design.py"
-  },
-  "devDependencies": {
-    "@google/design.md": "0.4.0"
   }
 }

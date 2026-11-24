@@ -9,7 +9,7 @@
 
 - Ollama — local LLM narratives (`LLM_MODEL`, pipeline works without it)
 - Docker or Podman — compose lab stack and sandbox-enforcement tests
-- Node.js — DESIGN.md lint tooling and npm SBOM regeneration
+- Node.js — only to regenerate `package-lock.json` if an npm dependency is added (none are declared)
 
 Qdrant needs **no install**: the vector store runs embedded (in-process,
 zero listening ports) unless `QDRANT_URL` opts in to a server.

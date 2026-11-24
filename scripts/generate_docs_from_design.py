@@ -194,7 +194,7 @@ tags), and the Orchestrator (single-event and sequence pipelines).
 
 - Ollama — local LLM narratives (`LLM_MODEL`, pipeline works without it)
 - Docker or Podman — compose lab stack and sandbox-enforcement tests
-- Node.js — DESIGN.md lint tooling and npm SBOM regeneration
+- Node.js — only to regenerate `package-lock.json` if an npm dependency is added (none are declared)
 
 Qdrant needs **no install**: the vector store runs embedded (in-process,
 zero listening ports) unless `QDRANT_URL` opts in to a server.
@@ -557,18 +557,18 @@ This project uses `DESIGN.md` as the canonical design and documentation identity
 python scripts/generate_docs_from_design.py
 ```
 
-## Validate DESIGN.md
+## Validate DESIGN.md and Export Tokens
 
-```bash
-npx @google/design.md lint DESIGN.md
-```
+No validator or token exporter is installed. The `@google/design.md` CLI that
+provided `lint` and `export` was removed on 2026-11-24. Its latest release, 0.4.0,
+ships with a zod affected by GHSA-mrhx-c7xc-m3w5 compiled into its own bundle,
+where an npm override cannot replace it. `DESIGN.md` also no longer has the YAML
+token front matter the CLI reads, so `lint` only warned and `export` wrote an
+empty theme.
 
-## Export Tokens
-
-```bash
-npx @google/design.md export --format json-tailwind DESIGN.md > tailwind.theme.json
-npx @google/design.md export --format css-tailwind DESIGN.md > theme.css
-```
+`tailwind.theme.json` and `theme.css` hold the last exported tokens, and no tool
+regenerates them now. Re-adding the CLI needs a release built on zod 4.6.6 or
+later; see `DESIGN.md` §11.
 """,
     )
 
