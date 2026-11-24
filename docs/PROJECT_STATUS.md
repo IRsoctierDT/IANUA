@@ -83,7 +83,9 @@ Supporting agents:
 - Policy-gated MCP tool surface (allow-listed, path-confined, self-validating)
 - Policy engine (default-deny policy-as-code) + tamper-evident, hash-chained audit log
 - CI/CD: ruff, mypy, bandit, pip-audit, gitleaks, coverage gate, CycloneDX SBOM
-- Signed **SBOM + SLSA build-provenance** attestations (Sigstore/OIDC, verified on `main`)
+- Signed **SBOM + SLSA build-provenance** attestations (Sigstore/OIDC), verified on `main`
+  while the repository was public. **Suspended since it went private on 2026-11-21**, by
+  accepted owner decision (`docs/HARDENING_ROADMAP.md` §4)
 
 ### Qdrant Collections
 
@@ -181,7 +183,9 @@ See [`docs/HARDENING_ROADMAP.md`](./HARDENING_ROADMAP.md).
   checkpoint that keeps pruned history detectable)
 - ✅ Property-based fuzzing of tool input validators, plus coverage-guided fuzzing
   (Atheris) of the parsers that read untrusted input
-- ✅ Signed SBOM + SLSA build-provenance attestation in CI
+- ✅ Signed SBOM + SLSA build-provenance attestation in CI: built and verified while the
+  repository was public; **suspended while it is private** (owner decision, 2026-11-24; see
+  `docs/HARDENING_ROADMAP.md` §4)
 - ✅ Rootless seccomp/AppArmor sandbox for MCP tool execution (report-mode
   default; enforce mode on Linux hosts with a rootless runtime, fail-closed)
 

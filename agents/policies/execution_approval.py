@@ -59,6 +59,10 @@ Security considerations (AGENTS.md §3, §5):
 * **Time is bounded on both sides.** Issued no more than
   :data:`CLOCK_SKEW_SECONDS` in the future, not expired, and a lifetime no
   longer than :data:`MAX_TTL_SECONDS`.
+* **A refusal is attributed by this module, not by its caller.** The audit
+  action's first word is always a capability or :data:`INVALID_CAPABILITY`, so
+  no caller text decides which evidence-map rule counts it, and recording a
+  refusal never raises (see :func:`authorize` and :func:`_audit_safe`).
 
 Residuals, stated rather than implied: the ledger keeps each consumed approval
 for :data:`PRUNE_GRACE_SECONDS` after it expired, so a clock set back further
@@ -109,6 +113,15 @@ CAPABILITIES = frozenset(
         "enable_account",
     }
 )
+
+#: First word of a refusal's audit action when the caller's capability is not
+#: one of :data:`CAPABILITIES`. Hyphenated, so it can never be a capability
+#: name, and colon-free, so it shares no prefix with another writer's actions
+#: (``tool:``, ``sandbox:``, ``containment:``, ``screen:``). See :func:`authorize`.
+INVALID_CAPABILITY = "invalid-capability"
+
+#: Longest requested-capability text a refusal's reason carries.
+_REQUESTED_LIMIT = 64
 
 #: Longest lifetime an approval may declare. Fifteen minutes is long enough for
 #: a human to approve and an adapter to act during an active incident, and
@@ -423,19 +436,29 @@ def authorize(
     Raises :class:`ApprovalError` on any defect. Every outcome — accepted or
     refused — is recorded when ``audit`` is given, with the refusal's reason,
     because refusals are what reveal probing.
+
+    **A refusal's action begins with a word this module owns**: one of
+    :data:`CAPABILITIES`, or :data:`INVALID_CAPABILITY` when the caller's
+    ``capability`` is not one of them. ``capability`` is caller-supplied and is
+    checked against :data:`CAPABILITIES` only inside the signed fields, so
+    recording it as the action's first word let the caller choose which
+    evidence-map rule counted the refusal: measured through this function,
+    ``tool:read_kb`` was counted as a tool-gate block, and ``sandbox:x`` and
+    ``containment:x`` by no rule at all (``compliance/evidence_map.json`` keeps
+    rules apart by action prefix). The requested text is kept, bounded and
+    escaped, in ``reason``, which no rule classifies by.
     """
     try:
         verified = _verify(token, capability, target, plan_id, approvers, ledger, now)
     except ApprovalError as exc:
         if audit is not None:
+            action, reason = _refusal_fields(capability, target, exc)
             audit.record(
                 actor="approval",
-                # Caller-supplied and possibly hostile: made delimiter-safe and
-                # bounded, so recording a refusal cannot itself raise and mask it.
-                action=_audit_safe(f"{capability} {target}"),
+                action=action,
                 action_class="containment",
                 decision="deny",
-                reason=_audit_safe(str(exc)),
+                reason=reason,
             )
         raise
     if audit is not None:
@@ -450,8 +473,47 @@ def authorize(
 
 
 def _audit_safe(text: str) -> str:
-    """Bound and delimiter-escape caller-influenced text for a descriptive audit field."""
-    return escape_delimiter(text[:256])
+    """Bound, encode-safe and delimiter-escape caller-influenced text for an audit field.
+
+    A lone surrogate (which ``argv`` decoding produces from an invalid byte on
+    Linux) is rendered as its ``\\udcxx`` escape. Without that step the chain's
+    UTF-8 write raised ``UnicodeEncodeError``, so the refusal was recorded
+    nowhere and the caller saw that error instead of :class:`ApprovalError`
+    (measured for a surrogate in the token, the capability and the target).
+    """
+    bounded = text[:256].encode("utf-8", "backslashreplace").decode("utf-8")
+    return escape_delimiter(bounded)
+
+
+def _describe(value: object) -> str:
+    """A bounded, ASCII rendering of a caller-supplied value; never runs its methods.
+
+    A non-``str`` is named by its type, so no ``__str__`` or ``__format__`` the
+    caller wrote can run, or raise, inside the refusal path.
+    """
+    if type(value) is not str:
+        return f"<{type(value).__name__}>"
+    shown = ascii(value[:_REQUESTED_LIMIT])
+    return shown if len(value) <= _REQUESTED_LIMIT else f"{shown}..."
+
+
+def _refusal_fields(capability: object, target: object, exc: ApprovalError) -> tuple[str, str]:
+    """``(action, reason)`` for a refusal, with a first action word this module owns.
+
+    The capability is admitted to the action only when it is exactly a ``str``
+    in :data:`CAPABILITIES` (a ``str`` subclass could answer membership however
+    it likes). Anything else is recorded as :data:`INVALID_CAPABILITY`, and the
+    requested value is appended to the reason, bounded separately so a long
+    refusal message cannot truncate it away.
+    """
+    reason = _audit_safe(str(exc))
+    if type(capability) is str and capability in CAPABILITIES:
+        word = capability
+    else:
+        word = INVALID_CAPABILITY
+        reason += _audit_safe(f"; requested capability {_describe(capability)}")
+    shown_target = target if type(target) is str else _describe(target)
+    return _audit_safe(f"{word} {shown_target}"), reason
 
 
 def _verify(
@@ -463,7 +525,13 @@ def _verify(
     ledger: ApprovalLedger,
     now: int | None,
 ) -> VerifiedApproval:
-    if type(token) is not str or not token or len(token.encode("utf-8")) > MAX_TOKEN_BYTES:
+    if type(token) is not str or not token:
+        raise ApprovalError("approval token is missing or oversized")
+    try:
+        size = len(token.encode("utf-8"))
+    except UnicodeEncodeError as exc:  # a lone surrogate: not text a signer produced
+        raise ApprovalError("approval token is not valid UTF-8 text") from exc
+    if size > MAX_TOKEN_BYTES:
         raise ApprovalError("approval token is missing or oversized")
     try:
         envelope = json.loads(token, object_pairs_hook=_reject_duplicates)

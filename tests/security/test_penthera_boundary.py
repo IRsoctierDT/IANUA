@@ -213,12 +213,31 @@ def test_the_workflow_requests_no_write_beyond_the_two_it_needs() -> None:
 _PERSISTING_JOBS = frozenset({"deps"})
 
 
-    ``persist-credentials: false`` keeps the token out of ``.git/config``,
-    where any later step — including upstream's — could read it. The deps
-    mode's own ``git fetch`` of the pull request base is anonymous, and since
-    the repository went private it is refused. The base commit comes from the
-    checkout's full history instead (see the test below), so nothing after
-    checkout needs a credential.
+@pytest.mark.security
+def test_only_the_deps_checkout_persists_credentials_for_the_third_party_action() -> None:
+    """Exactly one checkout here leaves the token on disk, and it says so explicitly.
+
+    A persisted credential sits in ``.git/config``, where every later step can
+    read it, upstream's included. This assertion used to require
+    ``persist-credentials: false`` everywhere, on the ground that the deps
+    mode's own ``git fetch`` of the pull request base "is anonymous against
+    this public repository". That premise ended on 2026-11-21, when the
+    repository went private and the anonymous fetch began failing. The owner
+    chose to persist the token on the ``deps`` checkout rather than let the
+    checkout fetch the base itself (``fetch-depth: 0``, which needs no
+    credential and was offered). So the rule is now an exemption for that one
+    job, explicit and nowhere else:
+
+    * ``deps`` must set ``persist-credentials: true`` in so many words, so the
+      decision shows in a diff and cannot arrive as a removed line;
+    * every other checkout, ``agents`` included (it fetches no base), must set
+      ``false``.
+
+    What the exemption costs is recorded where a reviewer reads it: the
+    workflow header, the ``danoszz/penthera`` record in
+    ``security/third-party-actions.json`` and ``DESIGN.md`` section 11 — the
+    unreviewed bundled scanner can now read a token with
+    ``pull-requests: write`` and ``security-events: write``.
     """
     for name, job in _jobs().items():
         for step in job.get("steps") or []:
@@ -237,40 +256,6 @@ _PERSISTING_JOBS = frozenset({"deps"})
                     ".git/config before third-party code runs."
                 )
     assert set(_jobs()) >= _PERSISTING_JOBS, "an exempt job no longer exists"
-
-
-@pytest.mark.security
-def test_the_deps_diff_reads_its_base_from_the_checkout_not_a_credential() -> None:
-    """The base commit must already be local when the third-party action runs.
-
-    The action fetches the pull request base itself, after checkout has removed
-    the token. On a private repository that fetch is refused, so the diff
-    depends on the checkout having fetched full history while it still held the
-    token. Measured on #351 and #353 with ``fetch-depth: 1``: "could not read
-    Username", then "No package-lock.json at <base sha>", exit 2. The
-    alternative, persisting the token, hands it to vendor code, which the test
-    above forbids. ``0`` is compared by type as well as value, because
-    ``False == 0`` in Python and ``fetch-depth: false`` is not full history.
-    """
-    for name, job in _jobs().items():
-        steps = job.get("steps") or []
-        if not any(
-            str(step.get("uses", "")).startswith(f"{_PENTHERA}@")
-            and (step.get("with") or {}).get("mode") == "deps"
-            for step in steps
-        ):
-            continue
-        checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
-        assert len(checkouts) == 1, f"job {name!r} should check out exactly once"
-        depth = (checkouts[0].get("with") or {}).get("fetch-depth")
-        assert type(depth) is int and depth == 0, (
-            f"the checkout in job {name!r} sets fetch-depth {depth!r}; the deps "
-            "diff needs the base commit locally, because the action's own "
-            "fetch of it carries no credential and a private repository refuses it."
-        )
-        break
-    else:
-        pytest.fail("no job runs Penthera in deps mode; this test is pinning nothing")
 
 
 @pytest.mark.security

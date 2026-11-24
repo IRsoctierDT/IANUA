@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # BOTH inputs are load-bearing and neither works without the other.
           #
@@ -474,18 +474,17 @@ jobs:
         # `${{ }}` interpolation in `run:` — a branch name is attacker-chosen
         # on a fork PR. The gate validates it again against a character
         # allow-list before it reaches git.
-        #
-        # `origin/${BASE_REF}` comes from this job's checkout: `fetch-depth: 0`
-        # fetches `+refs/heads/*:refs/remotes/origin/*` while the checkout
-        # still holds the token. This step used to run its own `git fetch` of
-        # the base. That fetch ran after `persist-credentials: false` had
-        # removed the token, so it only worked while the repository was
-        # public. Once the repository went private it failed every pull
-        # request ("could not read Username"). If the ref is ever missing,
-        # the gate fails closed (exit 2, "git merge-base failed").
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
+        #
+        # No separate fetch. This job checks out with fetch-depth: 0, which
+        # already holds origin/<base>. The explicit fetch that used to run here
+        # was anonymous (persist-credentials: false), and an anonymous fetch
+        # fails once the repository is private: measured on #353 and #354,
+        # 2026-11-21. If origin/<base> were ever absent the gate exits 2
+        # ("git merge-base ... failed"), so removing the fetch cannot turn into
+        # a silent pass.
         run: python scripts/check_append_only_logs.py --base "origin/${BASE_REF}"
 
   build:

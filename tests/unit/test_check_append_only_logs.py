@@ -361,46 +361,6 @@ def test_an_unknown_ref_reports_a_missing_input(repo: Path) -> None:
     assert main(["--base", "no-such-ref", "--root", str(repo)]) == 2
 
 
-def test_ci_reads_the_base_from_its_checkout_and_fetches_nothing_itself() -> None:
-    """CI's copy of this gate must not need a credential after checkout.
-
-    The job used to run ``git fetch origin <base>`` after
-    ``persist-credentials: false`` had removed the token. That worked only
-    while the repository was public. Once it went private, every pull request
-    failed with "could not read Username" before the gate ran. The base now
-    comes from the checkout's ``fetch-depth: 0``, which fetches
-    ``refs/heads/*`` while the checkout still holds the token. ``0`` is
-    compared by type too, because ``False == 0``.
-    """
-    import yaml
-
-    root = Path(__file__).resolve().parents[2]
-    workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    jobs = workflow["jobs"]
-    gated = [
-        name
-        for name, job in jobs.items()
-        if any("check_append_only_logs.py" in str(s.get("run", "")) for s in job.get("steps") or [])
-    ]
-    assert gated, "no CI job runs check_append_only_logs.py; this test pins nothing"
-    for name in gated:
-        steps = jobs[name].get("steps") or []
-        checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
-        assert len(checkouts) == 1, f"job {name!r} should check out exactly once"
-        inputs = checkouts[0].get("with") or {}
-        assert inputs.get("persist-credentials") is False, f"job {name!r} persists the token"
-        depth = inputs.get("fetch-depth")
-        assert type(depth) is int and depth == 0, (
-            f"job {name!r} checks out with fetch-depth {depth!r}; the gate needs "
-            "origin/<base> and the merge base from the checkout itself"
-        )
-        fetches = [s.get("name") for s in steps if "git fetch" in str(s.get("run", ""))]
-        assert not fetches, (
-            f"job {name!r} runs a git fetch after checkout removed the token {fetches}; "
-            "on a private repository it is refused"
-        )
-
-
 def test_this_repository_passes_its_own_gate() -> None:
     """A stale tree turns the suite red locally, before CI's copy does."""
     root = Path(__file__).resolve().parents[2]

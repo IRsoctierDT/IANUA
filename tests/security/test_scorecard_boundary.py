@@ -108,9 +108,9 @@ def test_publishing_results_is_off() -> None:
         "publish_results is not False: this workflow would send repository metadata to "
         "https://api.scorecard.dev (the pinned action's internal_publish_base_url "
         "default), which AGENTS.md §5.1 gates on human approval with the URL shown in "
-        "full. Note this does not make the results private — IANUA is public and OpenSSF "
-        "scans public repositories weekly either way; it decides whether OUR run is what "
-        "the public dataset carries"
+        "full. Note this flag does not decide whether results are private: OpenSSF's "
+        "weekly scan covers public repositories whatever it says, so for a public "
+        "repository it decides only whether OUR run is what the public dataset carries"
     )
 
 
