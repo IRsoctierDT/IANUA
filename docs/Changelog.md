@@ -157,6 +157,16 @@ All notable changes to this project. Versions correspond to git tags.
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
 ### Changed
+- **OpenSSF Scorecard runs only when dispatched by hand while the repository is private, by
+  owner decision.** Every automatic run since the repository went private failed before
+  analysis, and a private repository owned by a user account cannot receive its Code scanning
+  upload. `.github/workflows/scorecard.yml` drops the `push`, `schedule` and
+  `branch_protection_rule` triggers and keeps `workflow_dispatch`. The jobs, the image-pin
+  gate and `publish_results: false` are unchanged. A new test in
+  `tests/security/test_scorecard_boundary.py` pins the trigger set and reads every spelling
+  of `on:`. It fails on the previous workflow. `SECURITY.md` no longer says Scorecard runs
+  weekly or that the repository is kept out of OpenSSF's public dataset. The decision is
+  recorded in `DESIGN.md` §11.
 - **Artifact attestation is suspended while the repository is private, and the owner has
   accepted that.** GitHub offers attestations on a private repository only on GitHub
   Enterprise Cloud, so CI and `release.yml` skip both attestation steps. The skip guard is
