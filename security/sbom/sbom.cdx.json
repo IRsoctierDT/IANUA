@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:a9f3833f-ba39-5701-897d-86464c6fa080",
+  "serialNumber": "urn:uuid:a6f19bee-1996-5c58-98b1-070bcffef21e",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-24T04:45:07Z",
+    "timestamp": "2026-11-24T06:33:35Z",
     "tools": {
       "components": [
         {
@@ -84,11 +84,11 @@
       "purl": "pkg:pypi/attrs@26.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/authlib@1.9.8",
+      "bom-ref": "pkg:pypi/authlib@1.9.10",
       "name": "authlib",
       "type": "library",
-      "version": "1.9.8",
-      "purl": "pkg:pypi/authlib@1.9.8"
+      "version": "1.9.10",
+      "purl": "pkg:pypi/authlib@1.9.10"
     },
     {
       "bom-ref": "pkg:pypi/bandit@1.9.4",
@@ -756,11 +756,11 @@
       "purl": "pkg:pypi/python-multipart@0.0.32"
     },
     {
-      "bom-ref": "pkg:pypi/pyyaml@6.0.3",
+      "bom-ref": "pkg:pypi/pyyaml@6.0.4",
       "name": "pyyaml",
       "type": "library",
-      "version": "6.0.3",
-      "purl": "pkg:pypi/pyyaml@6.0.3"
+      "version": "6.0.4",
+      "purl": "pkg:pypi/pyyaml@6.0.4"
     },
     {
       "bom-ref": "pkg:pypi/qdrant-client@1.20.0",
