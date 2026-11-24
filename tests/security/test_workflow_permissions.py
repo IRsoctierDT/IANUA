@@ -92,8 +92,8 @@ AGENTS.md §3 or §8 claim:
 
   What this does not hold: a call made by a script a step runs (measured,
   nothing under ``scripts/`` or ``agents/`` passes a network verb to git
-  today); a third-party action's internal fetch (Penthera's is why its
-  exemption exists); a command name built at run time (``$GIT fetch``, an
+  today); a third-party action's internal fetch (Penthera's was why the one
+  exemption existed, until its removal on 2026-11-24); a command name built at run time (``$GIT fetch``, an
   alias); a ``shell:`` other than bash; and ``git submodule foreach``, whose
   command is arbitrary. A single-quoted ``'$(git fetch)'`` is flagged although
   bash would not run it, because shlex does not report quoting: the
@@ -104,7 +104,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -160,25 +160,14 @@ WRITE_GRANTS: dict[tuple[str, str], dict[str, str]] = {
     ("scorecard.yml", "code-scanning"): {
         "security-events": "upload the Scorecard SARIF to Code scanning",
     },
-    ("penthera.yml", "deps"): {
-        "pull-requests": "one PR comment with the capability diff, updated in place",
-        "security-events": "upload the Penthera SARIF to Code scanning",
-    },
-    ("penthera.yml", "agents"): {
-        "security-events": "upload the Penthera SARIF to Code scanning",
-    },
 }
 
 
 #: Checkouts allowed to persist the job token, and why. Anything else fails, and
 #: an entry whose checkout no longer persists fails too. Keyed (workflow, job).
-PERSISTED_CHECKOUTS: dict[tuple[str, str], str] = {
-    ("penthera.yml", "deps"): (
-        "owner decision 2026-11-21: the repository went private, and the third-party "
-        "action's own base fetch needs a credential. The cost is recorded in the "
-        "workflow header, security/third-party-actions.json and DESIGN.md section 11."
-    ),
-}
+#: Empty since 2026-11-24: its one entry, Penthera's ``deps`` job, went when the
+#: owner removed that workflow. An empty map means no checkout may persist.
+PERSISTED_CHECKOUTS: dict[tuple[str, str], str] = {}
 
 #: git's global options whose value is the NEXT word (git(1)), skipped to reach the subcommand.
 _GIT_OPTS_WITH_ARG = frozenset(
@@ -494,12 +483,22 @@ def test_every_action_is_pinned_to_a_full_commit_sha_with_a_version_comment(
     assert not unpinned, f"actions not pinned to a 40-hex commit with a version comment: {unpinned}"
 
 
-def _exempt_checkouts_not_explicitly_true(workflow: dict[Any, Any], name: str) -> list[str]:
-    """Exempt checkouts that do not say ``persist-credentials: true`` in so many words."""
+def _exempt_checkouts_not_explicitly_true(
+    workflow: dict[Any, Any],
+    name: str,
+    exempt: Mapping[tuple[str, str], str] | None = None,
+) -> list[str]:
+    """Exempt checkouts that do not say ``persist-credentials: true`` in so many words.
+
+    ``exempt`` defaults to the shipped :data:`PERSISTED_CHECKOUTS`. Tests pass a
+    planted map, because the shipped one is empty and a rule driven only by it
+    would be proven by absence.
+    """
+    exemptions = PERSISTED_CHECKOUTS if exempt is None else exempt
     return [
         f"{job_name}/{index}"
         for job_name, index in _persisting_checkouts(workflow)
-        if (name, job_name) in PERSISTED_CHECKOUTS
+        if (name, job_name) in exemptions
         and (workflow["jobs"][job_name]["steps"][index].get("with") or {}).get(
             "persist-credentials"
         )
@@ -525,17 +524,40 @@ def test_every_checkout_leaves_the_token_off_disk(path: Path) -> None:
     )
 
 
+def _stale_exemptions(
+    exempt: Mapping[tuple[str, str], str], workflows: Mapping[str, dict[Any, Any]]
+) -> list[tuple[str, str]]:
+    """Exemptions naming a (workflow, job) that has no persisting checkout."""
+    persisting = {
+        (name, job_name)
+        for name, workflow in workflows.items()
+        for job_name, _ in _persisting_checkouts(workflow)
+    }
+    return sorted(set(exempt) - persisting)
+
+
 @pytest.mark.security
 def test_every_persisted_checkout_exemption_is_still_in_use() -> None:
     """An exemption that outlives its checkout would silently pre-approve the next one."""
-    persisting = {
-        (path.name, job_name)
-        for path in _WORKFLOWS
-        for job_name, _ in _persisting_checkouts(_load(path))
-    }
-    assert set(PERSISTED_CHECKOUTS) <= persisting, (
-        f"stale persisted-checkout exemptions: {sorted(set(PERSISTED_CHECKOUTS) - persisting)}"
-    )
+    stale = _stale_exemptions(PERSISTED_CHECKOUTS, {p.name: _load(p) for p in _WORKFLOWS})
+    assert not stale, f"stale persisted-checkout exemptions: {stale}"
+
+
+@pytest.mark.security
+def test_a_stale_exemption_is_reported_while_none_ship() -> None:
+    """The shipped map is empty, so the stale rule is driven against planted entries.
+
+    An exemption whose checkout stopped persisting is reported, as is one naming
+    a job that does not exist. An exemption whose checkout still persists is not.
+    """
+    exempt = {("planted.yml", "j"): "planted", ("planted.yml", "gone"): "planted"}
+    stopped = _planted_job(_checkout("{persist-credentials: false}"))
+    assert _stale_exemptions(exempt, {"planted.yml": stopped}) == [
+        ("planted.yml", "gone"),
+        ("planted.yml", "j"),
+    ]
+    persists = _planted_job(_checkout("{persist-credentials: true}"))
+    assert _stale_exemptions(exempt, {"planted.yml": persists}) == [("planted.yml", "gone")]
 
 
 def _anonymous_git_message(name: str, found: list[GitCall]) -> str:
@@ -729,10 +751,11 @@ def test_workflows_are_read_with_githubs_booleans_not_yaml_1_1() -> None:
     yaml_1_1 = yaml.safe_load(text)
     assert set(yaml_1_1) == {True, "jobs"}
     assert yaml_1_1["jobs"]["deps"]["steps"][0]["with"]["persist-credentials"] is True
-    assert _exempt_checkouts_not_explicitly_true(yaml_1_1, "penthera.yml") == []
+    planted = {("planted.yml", "deps"): "a planted exemption: the shipped map is empty"}
+    assert _exempt_checkouts_not_explicitly_true(yaml_1_1, "planted.yml", planted) == []
 
     ours = _parse(text, "planted")
     assert set(ours) == {"on", "jobs"}
     assert ours["jobs"]["deps"]["steps"][0]["with"]["persist-credentials"] == "yes"
-    assert _exempt_checkouts_not_explicitly_true(ours, "penthera.yml") == ["deps/0"]
+    assert _exempt_checkouts_not_explicitly_true(ours, "planted.yml", planted) == ["deps/0"]
     assert not _holds_credential(ours["jobs"]["deps"]["steps"][0])

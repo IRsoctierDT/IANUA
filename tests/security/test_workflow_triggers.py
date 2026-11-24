@@ -127,7 +127,6 @@ CONCURRENCY_GROUPS: dict[tuple[str, str], tuple[str, bool]] = {
         True,
     ),
     ("pages.yml", "deploy"): ("pages", True),
-    ("penthera.yml", _WORKFLOW_LEVEL): ("penthera-${{ github.ref }}", True),
     ("release-on-merge.yml", _WORKFLOW_LEVEL): ("release-on-merge", False),
     ("release.yml", _WORKFLOW_LEVEL): (
         "release-${{ github.event.release.tag_name || inputs.tag }}",
