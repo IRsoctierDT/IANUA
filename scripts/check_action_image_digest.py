@@ -36,8 +36,8 @@ property and is named as the weaker property.
 nothing.** #361 bumped the pin from v2.5.0 to v2.6.0, a minor, which the
 review-record gate lets through by design, and the record stayed at v2.5.0. So
 this script re-resolved the v2.5.0 tag and passed while the analysis job pulled
-and ran v2.6.0, an image whose digest had never been recorded (Scorecard runs
-#115, #116 and #118). Before it
+and ran v2.6.0, an image whose digest had never been recorded (from Scorecard
+run #115 on). Before it
 contacts any registry it now reads every ``uses:`` of the action in
 ``.github/workflows/`` and refuses (exit 2) unless each pin's SHA equals the
 record's ``reviewed_sha``, its ``# vX`` comment names the image tag, and

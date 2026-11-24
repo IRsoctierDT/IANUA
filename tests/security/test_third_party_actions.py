@@ -61,7 +61,7 @@ mutable tag that assumption fails twice over: the ``image:`` line lives in the
 committed ``image_digest`` then describes a container that no longer runs.
 Measured on #361: Dependabot moved ``ossf/scorecard-action`` from v2.5.0 to
 v2.6.0, a minor, and every test here passed. The record still named
-``:v2.5.0``, so the image-pin job re-resolved v2.5.0 and passed, three times,
+``:v2.5.0``, so the image-pin job re-resolved v2.5.0 and passed, run after run,
 while ``analysis`` pulled and ran v2.6.0, whose digest nobody had measured. The
 detection control stayed green and no longer guarded the image that executes.
 So for such a record the pinned SHA must equal ``reviewed_sha`` (the

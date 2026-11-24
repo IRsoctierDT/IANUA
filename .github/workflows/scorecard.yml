@@ -135,7 +135,7 @@ jobs:
   # the registry. #361 moved the pin below from v2.5.0 to v2.6.0, a minor, which
   # the review-record gate allows, and the record stayed at v2.5.0. So this job
   # re-resolved v2.5.0 and passed while `analysis` pulled and ran v2.6.0, an
-  # image whose digest nobody had measured (runs #115, #116 and #118). The record's `reviewed_sha` must now
+  # image whose digest nobody had measured (from Scorecard run #115 on). The record's `reviewed_sha` must now
   # equal the SHA pinned below, and its image tag must equal the version
   # comment. `tests/security/test_third_party_actions.py` enforces the same rule
   # on the pull request, so every bump of this action needs a re-review and a
