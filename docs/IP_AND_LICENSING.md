@@ -9,7 +9,7 @@
 >
 > | | |
 > |---|---|
-> | **Status** | Current as of v2.0.0 |
+> | **Status** | Current as of 2026-11-23 (v2.4.0). The repository was made private on 2026-11-21 and private is now the default; §1, §2 and §5 record what that does and does not change. |
 > | **Owner** | Repository maintainer (human) |
 > | **Companion docs** | [`LICENSE`](../LICENSE), [`NOTICE`](../NOTICE), [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 > | **Review trigger** | Forming an entity · taking paying work · filing a mark · considering a patent |
@@ -22,23 +22,35 @@ IANUA is released under the **Apache License 2.0**. Copyright is held by the
 individual author; there is no entity in the chain today. The IANUA name and
 marks are **reserved** and deliberately excluded from the code grant.
 
+The repository has been **private since 2026-11-21**, and private is now the
+default (owner decision, 2026-11-23). The licence is unchanged: anyone who
+receives a copy holds it under Apache-2.0, and everything published before that
+date stays disclosed and licensed (§5).
+
 The practical stack for a project like this is **copyright + trademark + trade
 secret**, not patents. Patents are largely foreclosed for already-published
-work (see §5) and are a poor fit for the economics of a portfolio-grade
-open-source platform.
+work (see §5) and are a poor fit for the economics of a portfolio-grade,
+Apache-2.0-licensed platform.
 
 ---
 
 ## 2. Objectives
 
-1. Let anyone read, run, fork, and build on the code — including commercially —
-   because that is what makes the work credible as a portfolio artifact.
+1. Let anyone who receives a copy read, run, fork, and build on the code —
+   including commercially — because a reviewer who can run the work can verify
+   it rather than take it on trust, which is what makes it credible as a
+   portfolio artifact.
 2. Keep the **IANUA identity** distinct from the code grant, so derivative
    works cannot trade on the name.
 3. Preserve future commercial options (consulting, dual-licensing, an entity)
    without paying entity overhead before there is revenue.
 4. Attribute honestly and make the provenance of every bundled artifact
    checkable.
+
+**Open (owner decision, not yet made):** how the work reaches a reviewer who has
+not been given access, now that the repository is private: a public mirror,
+published release artifacts, or published case studies. Until one is chosen, a
+reviewer sees the code only when they are given access to this repository.
 
 ---
 
@@ -55,8 +67,8 @@ open-source platform.
   adoption, and it removes ambiguity that MIT leaves open.
 - **§6 — explicit non-grant of trademark rights.** The license grants no
   permission to use the licensor's names or marks. That is the clause keeping
-  IANUA reserved while the code itself is fully open. Under MIT the mark would
-  rely on trademark law alone, with nothing in the license text.
+  IANUA reserved while the code itself is openly licensed. Under MIT the mark
+  would rely on trademark law alone, with nothing in the license text.
 
 Apache-2.0 also carries the standard warranty and liability disclaimers
 (§§7–8), which matter for security tooling regardless of what entity ships it.
@@ -194,10 +206,18 @@ commonly fail.
   jurisdictions — including Europe and China — apply **absolute novelty**: a
   public disclosure before filing generally destroys patentability there
   immediately, with no grace period.
-- **This repository has been public since well before v2.0.0.** Foreign patent
-  rights on anything already published should be treated as gone. A US filing
-  may still be possible for material disclosed within the past year, measured
-  from first public disclosure — an attorney would need to date that precisely.
+- **This repository was public from its first release until 2026-11-21**, when
+  it was made private. Making it private withdraws nothing: everything published
+  before then stays disclosed, so foreign patent rights on it should still be
+  treated as gone. A US filing may still be possible for material disclosed
+  within the past year, measured from first public disclosure — an attorney
+  would need to date that precisely.
+- **Copies taken while it was public stay licensed.** Apache-2.0's §2 copyright
+  grant is "perpetual, worldwide, non-exclusive, no-charge, royalty-free,
+  irrevocable", and its §3 patent grant is the same "(except as stated in this
+  section)". Anyone who obtained a copy before 2026-11-21 keeps those rights to
+  it on the licence's own conditions, as §3.1.1 already records for every
+  published release.
 - **Inventors must be natural persons** under US law; applications are filed by
   inventors and then assigned to an entity if one exists. An entity is not a
   prerequisite for filing.
@@ -211,8 +231,9 @@ software claims face significant subject-matter eligibility risk after
 otherwise let you charge for.
 
 **The one rule to remember:** if something is genuinely patent-worthy, it must
-be **held back from the public repository and filed before disclosure**.
-Publishing first is the irreversible step.
+be **held back from any public disclosure until it is filed**. Publishing first
+is the irreversible step. Keep it out of this repository too: being private now
+does not stop it being made public again, which would publish its whole history.
 
 ---
 

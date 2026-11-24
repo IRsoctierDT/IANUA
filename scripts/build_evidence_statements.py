@@ -6,9 +6,11 @@
 
 Reads one hash-chained audit log, verifies it, and evaluates the committed
 evidence map (``compliance/evidence_map.json``) over a closed period, printing
-one statement per enforcement point: the population, the blocked / held /
-allowed counts, the chain head the counts were taken from, the framework
-references the evidence supports, and the limits of what it shows. See
+one statement per enforcement point: the population, a count for each
+outcome the rule declares (blocked, withheld, held, allowed), the detector
+version where the rule reads one, the chain head the counts were taken from,
+the framework references the evidence supports, and the limits of what it
+shows. See
 ``docs/TELEMETRY_EVIDENCE.md`` for how to read a statement and what each
 refusal means.
 
