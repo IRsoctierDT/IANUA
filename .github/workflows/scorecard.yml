@@ -50,9 +50,22 @@
 # the Actions tab) and stays; it is recorded here so the next reader does not
 # mistake it for a private channel.
 #
-# This workflow does NOT currently work on a private repository, measured
-# 2026-11-23, for two separate reasons. Changing it is an owner decision
-# (AGENTS.md §5.1), so the jobs below are unchanged:
+# **Paused to manual-only while the repository is private, by owner decision
+# (2026-11-24, DESIGN.md §11).** The `push`, `schedule` and
+# `branch_protection_rule` triggers are removed and only `workflow_dispatch`
+# remains, so nothing runs this automatically. That also stops a third-party
+# Docker image from running against private source, holding a `contents: read`
+# token, on every merge to main. The jobs themselves are unchanged, and the
+# image-pin gate still runs first on a manual dispatch.
+# `tests/security/test_scorecard_boundary.py` pins the trigger set, so turning
+# the automatic triggers back on is a deliberate edit that fails a test first.
+# The options the owner weighed and set aside: granting the extra reads below
+# and keeping the results as an artifact only; moving to an organization with
+# GitHub Code Security; running the Scorecard CLI locally; making the
+# repository public again.
+#
+# A manual run today still fails, measured 2026-11-23, for two separate
+# reasons:
 #   1. Every run on main since the switch fails in "Run analysis" with
 #      `ListCommits:error during graphqlHandler.setup: ... githubv4.Query:
 #      Resource not accessible by integration` (run #108 onward; #107 on
@@ -96,16 +109,12 @@
 name: Scorecard supply-chain analysis
 
 on:
-  # Keeps the Branch-Protection check fresh. Default branch only.
-  branch_protection_rule:
-  schedule:
-    - cron: "47 5 * * 6" # weekly Saturday 05:47 UTC (off the hour to avoid load spikes)
-  push:
-    branches: [main]
+  # Manual only while the repository is private (owner decision, 2026-11-24;
+  # see the header). Pinned by tests/security/test_scorecard_boundary.py.
   workflow_dispatch: {}
 
 # Cancel superseded runs on the same ref: a posture scan only needs to describe
-# the current tree, and `push` fires on every merge to main.
+# the current tree, so a second dispatch on the same ref replaces the first.
 concurrency:
   group: scorecard-${{ github.ref }}
   cancel-in-progress: true

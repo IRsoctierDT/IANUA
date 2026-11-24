@@ -114,6 +114,86 @@ def test_publishing_results_is_off() -> None:
     )
 
 
+#: The only trigger the owner's 2026-11-24 decision allows while the repository
+#: is private (DESIGN.md §11).
+_ALLOWED_TRIGGERS = frozenset({"workflow_dispatch"})
+
+
+def _triggers(workflow: Any) -> frozenset[str]:
+    """Return the workflow's event names, whatever form its ``on:`` takes.
+
+    PyYAML reads YAML 1.1, where a bare ``on`` key loads as the boolean
+    ``True``, while a quoted ``"on"`` stays a string, so the trigger block can
+    arrive under either key. ``on:`` may also be a single event name or a list
+    of names as well as a mapping. Each form is normalized here. Two blocks,
+    or one this cannot read, fail the test rather than reading as "no
+    triggers", because a guard that reads nothing passes everything.
+    """
+    keys = [key for key in ("on", True) if key in workflow]
+    assert len(keys) == 1, f"expected exactly one `on:` block, found {len(keys)}"
+    block = workflow[keys[0]]
+    if isinstance(block, str):
+        return frozenset({block})
+    if isinstance(block, (list, dict)) and all(isinstance(name, str) for name in block):
+        return frozenset(block)
+    raise AssertionError(f"unreadable `on:` block: {block!r}")
+
+
+@pytest.mark.security
+def test_the_workflow_runs_only_when_dispatched_by_hand() -> None:
+    """The owner's 2026-11-24 decision, pinned so it cannot be undone quietly.
+
+    While the repository is private, every run fails before analysis, and a
+    private repository owned by a user account cannot receive the Code
+    scanning upload at all. The workflow header has the measurements. So the
+    owner paused it to manual-only. An automatic trigger would also run a
+    third-party Docker image against private source, holding a read token, on
+    every merge to main. Turning one back on means revisiting the DESIGN.md §11
+    row, so it fails here first, the way ``publish_results`` does above.
+    """
+    found = _triggers(_workflow())
+    assert found == _ALLOWED_TRIGGERS, (
+        f"scorecard.yml triggers on {sorted(found)}; the owner's 2026-11-24 decision "
+        "(DESIGN.md §11) allows only workflow_dispatch while the repository is private. "
+        "Re-enabling push, schedule or branch_protection_rule is a deliberate change: "
+        "revisit that row, then update this test"
+    )
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "on: push\n",
+        "on: [workflow_dispatch, push]\n",
+        "on:\n  workflow_dispatch: {}\n  schedule:\n    - cron: '47 5 * * 6'\n",
+        '"on":\n  workflow_dispatch: {}\n  branch_protection_rule: {}\n',
+    ],
+    ids=["bare-string", "list", "mapping-with-schedule", "quoted-on-key"],
+)
+def test_the_trigger_reader_sees_every_spelling_of_an_automatic_trigger(planted: str) -> None:
+    """Drive the reader with planted workflows, so the guard above has teeth.
+
+    The shipped workflow has one trigger, so on its own the guard above only
+    shows the reader returns ``workflow_dispatch``. These plant an automatic
+    trigger in each form ``on:`` can take, including the quoted key that YAML
+    1.1 keeps as a string, and require the reader to see it.
+    """
+    assert _triggers(yaml.safe_load(planted)) != _ALLOWED_TRIGGERS
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    "planted",
+    ["on: 5\n", '"on": push\non: workflow_dispatch\n', "name: no triggers at all\n"],
+    ids=["not-a-name", "two-on-blocks", "no-on-block"],
+)
+def test_the_trigger_reader_refuses_what_it_cannot_read(planted: str) -> None:
+    """An unreadable, duplicated or missing ``on:`` block fails; it never reads as allowed."""
+    with pytest.raises(AssertionError):
+        _triggers(yaml.safe_load(planted))
+
+
 @pytest.mark.security
 def test_no_oidc_token_is_granted_anywhere() -> None:
     """The corroborating half, and not decoration.
