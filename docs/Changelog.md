@@ -157,6 +157,14 @@ All notable changes to this project. Versions correspond to git tags.
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
 ### Changed
+- **Artifact attestation is suspended while the repository is private, and the owner has
+  accepted that.** GitHub offers attestations on a private repository only on GitHub
+  Enterprise Cloud, so CI and `release.yml` skip both attestation steps. The skip guard is
+  unchanged, and the owner's decision is recorded in `DESIGN.md` §11. `docs/RELEASING.md`
+  step 6 now says a release made while private has no attestation bundles and that this is
+  expected. `docs/HARDENING_ROADMAP.md` §4, `docs/PROJECT_STATUS.md` and
+  `security/sbom/README.md` say the feature is suspended, not active. What is given up: a
+  release has no signed provenance, and its `SHA256SUMS` does not show who built the files.
 - **Three more files no longer say the repository is public, and two CI features it relied
   on are recorded as not working since it went private on 2026-11-21.**
   `agents/tools/pfsense_live.py` keeps the firewall's address in gitignored local files and

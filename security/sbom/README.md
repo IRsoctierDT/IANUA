@@ -223,6 +223,12 @@ conflicts resolved by text are how #346 kept a stale `ruff` pin in `uv.lock`.
 
 ## SBOM attestation & drift prevention
 
+- **Suspended while the repository is private** (since 2026-11-21; the owner accepted this on
+  2026-11-24, `docs/HARDENING_ROADMAP.md` §4). GitHub offers artifact attestations on a private
+  repository only on GitHub Enterprise Cloud, so both attestation steps below are skipped, on
+  `main` and in `release.yml`, and a release ships without the two bundles. The rest of this
+  bullet describes the steps as built. They take effect again, with no change here, if the
+  repository becomes public.
 - **Provenance:** on push to `main` the `build` job binds the built distributions
   to **two** signed, keyless (Sigstore/OIDC) attestations recorded in the GitHub
   attestations store — the **SBOM** (`actions/attest`, CycloneDX predicate
@@ -285,4 +291,5 @@ conflicts resolved by text are how #346 kept a stale `ruff` pin in `uv.lock`.
 > (platform-independent, byte-reproducible); a CI gate that fails on newly
 > introduced advisories; **hash-pinned `[dev]` toolchain** under
 > `--require-hashes`; Dependabot (`uv` + `npm` + `github-actions`); **signed
-> Sigstore SBOM attestation**; and a **drift gate** keeping locks + SBOM in sync.
+> Sigstore SBOM attestation** (suspended while the repository is private, see above); and a
+> **drift gate** keeping locks + SBOM in sync.

@@ -200,7 +200,9 @@ restarting from the seeds each week.
 
 **Status.** Implemented, and verified while the repository was public. **Suspended since
 2026-11-21**, when the repository went private: both attestation steps are now skipped, so
-neither `main` nor a release carries attestations (see the note under **Approach**). Where the
+neither `main` nor a release carries attestations (see the note under **Approach**). **The owner
+accepted the suspension on 2026-11-24** (`DESIGN.md` §11), so it is the intended state while the
+repository is private, not a defect awaiting a fix. Where the
 feature is available, on push to `main` the `build` job
 produces both a **signed SBOM attestation** (`actions/attest`, explicit CycloneDX predicate) and a
 **SLSA build-provenance attestation** (`actions/attest-build-provenance`), keyless via GitHub
@@ -274,9 +276,13 @@ so consumers can confirm what was built, from which sources, by which workflow.
   both steps and the job still reports success: both were skipped in CI run #1008 on
   2026-11-22. Nothing fails, so nothing alerts. `release.yml` uses the same guard and copies a
   bundle into the release only if one exists, so a release cut now would publish without
-  attestation bundles and pass its own asset check. Restoring attestation is an owner decision
-  (make the repository public again, or move it to an organization on GitHub Enterprise Cloud);
-  disabling or loosening the guard would not, since the API refuses this repository class.
+  attestation bundles and pass its own asset check. **On 2026-11-24 the owner accepted that
+  suspension** instead of making the repository public again or moving it to an organization on
+  GitHub Enterprise Cloud. Either of those would restore attestation with no CI change, because
+  the guard would stop matching. Disabling or loosening the guard would not, since the API
+  refuses this repository class. **What is given up while private:** a release carries no signed
+  provenance. Its `SHA256SUMS` still detects a corrupted download, but it is published beside
+  the files it covers, so it does not show who built them.
 
 **Acceptance criteria.**
 - CI produces a signed SBOM attestation and a build-provenance attestation on release/`main`.
