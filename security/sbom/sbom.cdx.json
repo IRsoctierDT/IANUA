@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:84652fd7-07e9-5771-ac8e-be2fd3fca5c9",
+  "serialNumber": "urn:uuid:e806e308-c1d0-592b-b682-c40cb31b3663",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-24T07:15:06Z",
+    "timestamp": "2026-12-03T03:58:50Z",
     "tools": {
       "components": [
         {
@@ -567,11 +567,11 @@
       "purl": "pkg:pypi/packageurl-python@0.17.6"
     },
     {
-      "bom-ref": "pkg:pypi/packaging@26.3",
+      "bom-ref": "pkg:pypi/packaging@26.4",
       "name": "packaging",
       "type": "library",
-      "version": "26.3",
-      "purl": "pkg:pypi/packaging@26.3"
+      "version": "26.4",
+      "purl": "pkg:pypi/packaging@26.4"
     },
     {
       "bom-ref": "pkg:pypi/pandas@3.0.3",
@@ -784,11 +784,11 @@
       "purl": "pkg:pypi/regex@2026.5.9"
     },
     {
-      "bom-ref": "pkg:pypi/reportlab@5.1.0",
+      "bom-ref": "pkg:pypi/reportlab@5.1.2",
       "name": "reportlab",
       "type": "library",
-      "version": "5.1.0",
-      "purl": "pkg:pypi/reportlab@5.1.0"
+      "version": "5.1.2",
+      "purl": "pkg:pypi/reportlab@5.1.2"
     },
     {
       "bom-ref": "pkg:pypi/requests@2.34.2",
