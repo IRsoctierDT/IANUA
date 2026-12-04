@@ -23,6 +23,34 @@
 #   uploaded, and deployed in one shot, so it is always fresh. The approval gate
 #   itself is unchanged.
 #
+#   What the one job costs: a race on the artifact list. The two-job layout
+#   puts a runner start between the upload and the deploy; here deploy-pages
+#   reads the run's artifact list a fraction of a second after
+#   upload-pages-artifact has finalized, and that list is eventually
+#   consistent. Measured from this repository's own job logs: from this
+#   layout's adoption (#100, 2026-07-19) to 2026-11-21 it failed that way once
+#   in 142 runs (2026-10-09); from 2026-11-22 to 2026-11-24, 5 of 11 runs did,
+#   each logging "Found 0 artifact(s)" 0.26 to 0.50 s after the upload logged
+#   "successfully finalized. Artifact ID ...". A passing run read the list at
+#   0.45 s, so there is no delay that is a threshold. Why the rate rose is not
+#   known: the repository went private on 2026-11-21, which coincides and is
+#   not shown to be the cause. So the deploy is retried once, after a wait;
+#   the deploy steps below say how that stays fail-closed.
+#
+#   And why the artifact is named per run attempt. The race's error text tells
+#   the operator to re-run the deployment, and a re-run could not succeed: it
+#   uploads beside the previous attempt's artifact, which lives for a day, and
+#   deploy-pages refuses a run holding two artifacts of the name it reads.
+#   Measured on 2026-11-22: attempt 1 hit the race, and its re-run 14 h later
+#   failed with "Multiple artifacts named "github-pages" were unexpectedly
+#   found for this workflow run. Artifact count is 2." Naming the artifact
+#   github-pages-<run_attempt> gives each attempt exactly one of its own.
+#
+#   What neither fixes. On 2026-11-24 a re-run ten minutes after a failed
+#   attempt found no artifact at all — not its own, and not the one the
+#   earlier attempt had finalized ten minutes before. A listing that far
+#   behind outlasts the wait below; the job then fails, as it did before this.
+#
 # Security posture (AGENTS.md §3):
 #   - Minimal permissions: contents:read + pages:write + id-token:write only,
 #     and the two writes are granted on the one job, not the workflow.
@@ -106,7 +134,9 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository)
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      # Whichever deploy attempt succeeded (see the retry below). An empty
+      # output from the failed first attempt falls through to the retry's.
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -126,7 +156,44 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: docs/
+          # Per run attempt (see the header): a re-run must not find the
+          # previous attempt's artifact under the name it deploys. Both deploy
+          # steps below read this exact name; the test pins all three equal.
+          name: github-pages-${{ github.run_attempt }}
 
+      # First attempt. `continue-on-error` is here ONLY so the retry below can
+      # run; it never lets a failed deploy pass, because the retry carries no
+      # `continue-on-error` and so decides the job's conclusion whenever this
+      # step fails. Deploy-pages reads the artifact list before it creates a
+      # deployment (its log orders "Fetching artifact metadata" before
+      # "Creating Pages deployment"), so a failure on the listing race leaves
+      # no deployment behind for the retry to collide with. Pinned, with the
+      # two steps after it, by tests/unit/test_pages_workflow.py.
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+      # Only after a failed first attempt. No status function: the implicit
+      # success() still holds (the step above cannot fail the job), and it is
+      # what stops a cancelled run — a deploy superseded through the `pages`
+      # group — from retrying. 30 s is a margin, not a measurement: sixty times
+      # the slowest first read that failed (0.50 s), and short enough that the
+      # failure path stays under a minute (a passing job took 18 s end to end).
+      # It does not cover the ten-minute lag in the header.
+      - name: Wait for the artifact list to catch up
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+
+      # One retry, and only one. If the first failure was not the listing race
+      # (a revoked environment, a Pages outage, a real build error) this fails
+      # too, and the job fails exactly as it did before the retry existed.
+      # Same pinned SHA as the first attempt; Dependabot bumps both together.
+      - name: Deploy to GitHub Pages (retry after the artifact listing race)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
