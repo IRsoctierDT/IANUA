@@ -46,9 +46,9 @@ dev = [
   "pip-audit>=2.7",
   "detect-secrets>=1.5",
   "pre-commit>=4.7.0",
-  "packaging>=26.3",
+  "packaging>=26.4",
   "pyyaml>=6.0.4",
-  "reportlab>=5.1.0",
+  "reportlab>=5.1.2",
   "cryptography>=50.0.2",
   # The package builder for ci.yml's build job and release.yml. Declared here
   # so it installs hash-pinned from requirements-dev.lock instead of by name.
@@ -65,7 +65,7 @@ dashboard = [
 ]
 
 pdf = [
-  "reportlab>=5.1.0",
+  "reportlab>=5.1.2",
 ]
 
 crypto = [
