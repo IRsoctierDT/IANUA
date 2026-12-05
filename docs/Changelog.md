@@ -253,6 +253,17 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **The Pages deploy failed on a race it could not recover from, and re-running it could
+  not succeed.** `pages.yml` uploads and deploys in one approval-gated job, so
+  `actions/deploy-pages` read the run's artifact list a fraction of a second after the
+  upload and, from 2026-11-22 to 2026-11-24, found it empty in 5 of 11 runs (once in 142
+  runs before that). A re-run then uploaded a second artifact of the same name beside the
+  first, which lives for a day, and deploy-pages refused the pair. The first attempt now
+  continues on error into a 30-second wait and one retry, which decides the job; a
+  cancelled run never retries. The artifact is named `github-pages-<run attempt>`, so a
+  re-run reads only its own. A listing lag longer than the wait (one was measured at over
+  ten minutes) still fails the job. `tests/unit/test_pages_workflow.py` pins the shape
+  against eighteen planted regressions. See `DESIGN.md` §11, 2026-12-04.
 - **A refused approval could be counted by the wrong evidence rule, or by none.**
   `agents/policies/execution_approval.py::authorize` recorded the caller's unchecked capability as
   the first word of a refusal's audit action, and `compliance/evidence_map.json` tells rules apart by
