@@ -126,7 +126,9 @@ that record and asserts neither rule counts it.
 `PEP-MODEL-GATE` declares no reason grammar. Its decision comes from the policy engine,
 not a versioned detector, so there is no detector identity to bind and nothing from its
 reasons reaches a statement. A `deny` is a deny-list label, a re-gated class, or a
-destination that is not loopback or a declared lab host; the count does not say which.
+destination that is not loopback or a declared lab host; a `require_approval` is a
+re-gated class or a non-loopback host with no `llm:remote` grant. The counts do not say
+which.
 
 **Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
 for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not

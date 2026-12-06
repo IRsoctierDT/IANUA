@@ -21,10 +21,10 @@ from pathlib import Path
 from agents import __version__
 from agents.mitre_mapper_agent import MitreMapperAgent
 from agents.policies.audit import AuditLogger
-from agents.policies.injection_screen import screen
+from agents.policies.injection_screen import Channel, screen
 from agents.policies.principal import Principal
 from agents.soc_analyst_agent import SocAnalystAgent
-from agents.tools.llm import Generator, ModelGateError
+from agents.tools.llm import Generator, ModelConfigurationError, ModelGateError
 from agents.tools.validation import ValidationError
 
 #: Who the prompt-injection screen records as the actor for the narrative path.
@@ -115,6 +115,7 @@ def _build_narrative(
     *,
     screen_audit: AuditLogger | None = None,
     screen_report_only: bool = False,
+    screen_channel: Channel = "indirect",
 ) -> str:
     """Return an AI-generated narrative, or a clear note when it is off/unavailable.
 
@@ -131,6 +132,13 @@ def _build_narrative(
     A flagged line is withheld (the section says so and nothing is sent) unless
     ``screen_report_only`` is set. A screen that cannot run or cannot record also
     withholds. ``screen_audit`` receives one decision per report, allow or deny.
+
+    ``screen_channel`` is the label that decision is recorded under, and it is chosen
+    by the caller because only the caller knows where the log came from. It defaults
+    to ``indirect``: a collected or scheduled log is a resource the system read. The
+    dashboard passes ``direct``, because there the log is what a signed-in user typed
+    or uploaded themselves (owner decision, 2026-12-06). The label changes the audit
+    action and nothing else: the same rules are matched and the same text is withheld.
 
     Security consideration: model output is **untrusted** — the prompt carries
     log-derived indicators, so a crafted log line can steer what comes back. Both
@@ -151,7 +159,7 @@ def _build_narrative(
     try:
         verdict = screen(
             [facts],
-            channel="indirect",
+            channel=screen_channel,
             actor=NARRATIVE_SCREEN_ACTOR,
             audit=screen_audit,
             report_only=screen_report_only,
@@ -177,6 +185,16 @@ def _build_narrative(
         if callable(generate_json):
             return _render_structured(generate_json(facts, system=_NARRATIVE_SYSTEM))
         return _md_line(generator.generate(facts, system=_NARRATIVE_SYSTEM))
+    except ModelConfigurationError as exc:
+        # The configured host, model name or timeout was refused before any call.
+        # This used to read "not enabled", which hid a fixable setting (the common
+        # one: OLLAMA_HOST naming localhost instead of 127.0.0.1). The message is
+        # written to be shown and never quotes the configured value.
+        return (
+            f"_AI narrative unavailable — the model configuration was refused: "
+            f"{_md_cell(str(exc))}. Nothing was sent to the model. All findings above "
+            "are deterministic and unaffected._"
+        )
     except ModelGateError:
         # The model gate (agents/tools/llm.py) refused, or could not record: a
         # policy decision other than allow, a destination that is not loopback or a
@@ -429,6 +447,7 @@ class IncidentReportAgent:
         pdf_path: str | None = None,
         screen_audit: AuditLogger | None = None,
         screen_report_only: bool = False,
+        screen_channel: Channel = "indirect",
     ) -> Path:
         """Write a markdown incident report.
 
@@ -454,7 +473,9 @@ class IncidentReportAgent:
 
         ``screen_audit`` is the audit chain that records the prompt-injection screen's
         decision on the AI narrative's input. Without one the screen still enforces,
-        but leaves no evidence that it ran. ``screen_report_only`` records a would-be
+        but leaves no evidence that it ran. ``screen_channel`` labels that decision
+        ``indirect`` (the default) or ``direct``; see ``_build_narrative``.
+        ``screen_report_only`` records a would-be
         withholding without withholding; use it only during a deliberate staged rollout.
         """
         if not isinstance(log_text, str):
@@ -480,6 +501,7 @@ class IncidentReportAgent:
             generator,
             screen_audit=screen_audit,
             screen_report_only=screen_report_only,
+            screen_channel=screen_channel,
         )
 
         report = f"""# Incident Report

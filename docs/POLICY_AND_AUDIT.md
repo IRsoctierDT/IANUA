@@ -113,18 +113,23 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
   `"model_inference": "require_approval"` (or `"deny"`) under `policy`. The report's AI
   narrative then says the call was withheld, and the rest of the report is unchanged.
 - **Destination.** `OLLAMA_HOST` / `LLAMACPP_HOST` must be an http(s) URL naming an **IP
-  literal**. `127.0.0.1` and `::1` are allowed; any other address must also be declared in
-  `agents/policies/egress.json`, which ships empty. A hostname, `localhost` included, is
-  refused: use `http://127.0.0.1:11434`.
+  literal**. `127.0.0.1` and `::1` are allowed. A hostname, `localhost` included, is
+  refused: use `http://127.0.0.1:11434`. A refused setting is named in the report's AI
+  narrative section and in the dashboard sidebar (it used to read "not enabled").
+- **A model host that is not loopback** needs two edits, and neither alone is enough:
+  an entry in `agents/policies/egress.json`, and `"llm:remote"` in the bundle's `allow`
+  list (an `external_network` grant). Both ship empty. That sends prompts built from
+  telemetry off the node, so it is an owner decision (AGENTS.md §5.1).
 - **Context is required.** A generator is built with a frozen `ModelContext` (policy
   engine, `AuditLogger`, `Principal`). There is no `audit=None` form, unlike
   `guarded.enforce`. With no context, a decision other than `allow`, or a record that
   cannot be written, **nothing is sent**.
 - **What a record holds.** `actor` is the principal; `reason` is
   `backend=<ollama|llamacpp>; model=<name>; dest=<ip:port or ?>; endpoint=<path>;
-  gate=<policy|destination>`, parsed strictly by `agents.tools.llm.parse_reason`. It never
-  holds the prompt, the response, a digest of either, or their lengths. A refused
-  destination is recorded as `deny` with `gate=destination`.
+  gate=<policy|destination|egress>`, parsed strictly by `agents.tools.llm.parse_reason`.
+  It never holds the prompt, the response, a digest of either, or their lengths. A
+  refused destination is recorded as `deny` with `gate=destination`; a non-loopback host
+  with no `llm:remote` grant is recorded as `require_approval` with `gate=egress`.
 - **Callers.** `cli/run_incident.py` and `cli/batch_run_incidents.py` take `--caller`,
   `--audit` (default `data/agents/audit.log`) and `--policy`; the KB-answer scripts take
   `--caller` and `--policy` and reuse `--audit`; the dashboard records the signed-in
@@ -136,6 +141,7 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
 | A record is a decision, not delivery | It is written before the request, so it does not show that the server answered |
 | The embedder is not gated | `rag/embeddings.py` still uses its own host allow-list (which includes `localhost`) and records nothing; a later phase |
 | An injected `transport` is trusted | It is the test seam; the gate decides and records, then calls whatever it was given |
+| The dashboard caller is as strong as its sign-in | The signed-in identity is recorded; a passkey or hardware-key factor is a separate, owner-directed change to the dashboard's sign-in |
 | `data/agents/audit.log` is not in the backup set | `scripts/run_backup.py` names its chains explicitly and this one is new |
 
 ## Future Enhancements

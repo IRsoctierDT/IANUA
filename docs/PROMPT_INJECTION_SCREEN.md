@@ -20,7 +20,7 @@ IANUA feeds a local model from two places, and both carry text an attacker can i
 | Call site | What reaches the model | Channel |
 |---|---|---|
 | `scripts/ask_cyber_kb_ollama.py`, `scripts/ask_cyber_kb_chunked_ollama.py` | Passages retrieved from the knowledge-base vector store | **indirect** |
-| `agents/incident_report_agent.py::_build_narrative` (via `OrchestratorAgent`) | A facts line built from analysed log data, including its indicators | **indirect** |
+| `agents/incident_report_agent.py::_build_narrative` (via `OrchestratorAgent`) | A facts line built from analysed log data, including its indicators | **indirect** by default; **direct** from the dashboard, where the log is the signed-in user's own input |
 
 Before this change, neither path checked that text for injection, and nothing recorded a
 classification. Both paths now pass every untrusted segment through
@@ -87,19 +87,27 @@ Each record is written by `AuditLogger.record`, with these fields:
 injection, which arrives in the user's own input, from indirect injection, which arrives
 through a resource the system reads. That is a property of where the text came from, not
 of the text itself. The detector cannot tell the two apart, but the code that assembled
-the prompt can. Both shipped call sites are indirect, and `.direct` exists in the closed
-set while no shipped code emits it yet.
+the prompt can. So the label is a parameter of the narrative path, not a constant:
+
+- **`indirect`** (the default) for the KB-answer scripts' retrieved passages, and for a
+  log the system read: `cli/`, a scheduled run, any caller that does not say otherwise.
+- **`direct`** for the dashboard. Its SOC and batch tabs call
+  `OrchestratorAgent.process_log` and `process_sequence` on a log the signed-in user
+  pasted or uploaded, so the facts line is built from that user's own input. The
+  dashboard builds its orchestrator with `screen_channel="direct"` (owner decision,
+  2026-12-06).
+
+The label changes the audit action and nothing else. The same ruleset is matched and a
+match is withheld on either channel; what `direct` buys is that an assessor can count
+user-supplied input separately from input the system collected.
 
 **Corrected 2026-12-06.** This paragraph used to say that no shipped surface takes model
-input from a less-trusted user because "the dashboard does not send text to a model".
-That was wrong. The dashboard's SOC and batch tabs call `OrchestratorAgent.process_log`
-and `process_sequence` on a log the signed-in user pasted or uploaded, and with a model
-configured the narrative's facts line, built from that log's indicators, is sent to it.
-The facts line is screened on that path as it is on every other, and is recorded as
-*indirect*, because the model reads values extracted from a log and not the user's own
-words. Whether text a dashboard user typed should be labelled *direct* is an open
-question for the owner; nothing here changes the label. The KB scripts' operator is the
-root of trust (DESIGN.md boundary 1).
+input from a less-trusted user because "the dashboard does not send text to a model",
+and that no shipped code emits `.direct`. The first was wrong and the second is no
+longer true. One limit of the label: what the model reads on this path is a facts line
+of values *extracted* from the log (event type, severity, indicators), not the user's
+text verbatim. `direct` records where the input came from, not that the user's words
+reached the model. The KB scripts' operator is the root of trust (DESIGN.md boundary 1).
 
 **`source=?`** means a source was supplied but cannot be recorded safely. It might hold the
 audit delimiter, a `..` segment, a bidi control or be over 200 characters. It is marked

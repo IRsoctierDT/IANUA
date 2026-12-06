@@ -533,8 +533,10 @@ control rather than control.
 - Model calls have their own action class, **`model_inference`**, whose shipped answer is
   `allow`. So a loopback call *is* gated, as a kill switch (deny-list the label
   `llm:generate`) plus an audit trail, the shape `collection` has.
-- The destination is an **IP literal**: `127.0.0.1` or `::1`, or an address declared in
-  `agents/policies/egress.json`. `localhost` is no longer accepted.
+- The destination is an **IP literal**: `127.0.0.1` or `::1`. Any other address needs
+  both an `agents/policies/egress.json` entry and an `external_network` grant for
+  `llm:remote`. `localhost` is no longer accepted, and a refused setting is named in the
+  report.
 - The context is threaded through `resolve_generator`, `OrchestratorAgent`, the two
   KB-answer scripts, `dashboard/app.py` and both `cli/` modules, each with an explicit
   principal. The orchestrator, dashboard and CLI paths also now record the

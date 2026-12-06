@@ -30,6 +30,7 @@ from agents.incident_report_agent import IncidentReportAgent
 from agents.knowledge_base_agent import KnowledgeBaseAgent
 from agents.mitre_mapper_agent import MitreMapperAgent
 from agents.policies.audit import AuditLogger
+from agents.policies.injection_screen import Channel
 from agents.response import ResponsePlanner
 from agents.risk_engine import RiskContribution, RiskEngine
 from agents.soc_analyst_agent import SocAnalystAgent
@@ -48,6 +49,7 @@ class OrchestratorAgent:
         intel_store: IntelStore | None = None,
         intel_as_of: date | None = None,
         screen_audit: AuditLogger | None = None,
+        screen_channel: Channel = "indirect",
     ) -> None:
         self.soc = SocAnalystAgent()
         self.mitre = MitreMapperAgent()
@@ -83,6 +85,10 @@ class OrchestratorAgent:
         if screen_audit is None and model_context is not None:
             screen_audit = model_context.audit
         self.screen_audit = screen_audit
+        # How the screen labels the narrative's input. ``indirect`` for logs the
+        # system read (collected, scheduled, a file on disk); the dashboard passes
+        # ``direct``, since there the log is the signed-in user's own input.
+        self.screen_channel: Channel = screen_channel
 
     def _verified_citations(
         self, soc_result: dict[str, Any], mitre_result: dict[str, Any]
@@ -164,6 +170,7 @@ class OrchestratorAgent:
             citations_verified=True,
             generator=self.generator,
             screen_audit=self.screen_audit,
+            screen_channel=self.screen_channel,
         )
 
         return {
@@ -271,6 +278,7 @@ class OrchestratorAgent:
             citations_verified=True,
             generator=self.generator,
             screen_audit=self.screen_audit,
+            screen_channel=self.screen_channel,
         )
 
         return {

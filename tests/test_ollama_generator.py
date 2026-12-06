@@ -153,10 +153,15 @@ def test_resolve_llamacpp_backend(model_context: ModelContext) -> None:
 
 
 @pytest.mark.unit
-def test_resolve_bad_host_degrades_to_none(model_context: ModelContext) -> None:
-    from agents.tools.llm import resolve_generator
+def test_resolve_bad_host_degrades_and_says_why(model_context: ModelContext) -> None:
+    """It used to degrade to ``None``, which a report rendered as "not enabled"."""
+    from agents.tools.llm import UnavailableGenerator, resolve_generator
 
-    assert resolve_generator(model_context, {"OLLAMA_HOST": "http://evil.example:11434"}) is None
+    generator = resolve_generator(model_context, {"OLLAMA_HOST": "http://evil.example:11434"})
+    assert isinstance(generator, UnavailableGenerator)
+    assert "IP literal" in generator.reason and "evil.example" not in generator.reason
+    with pytest.raises(ValidationError):
+        generator.generate("facts")
 
 
 # --- GBNF grammar-constrained JSON (llama.cpp) -------------------------------

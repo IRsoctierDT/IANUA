@@ -16,7 +16,7 @@ import streamlit as st
 
 from agents.orchestrator_agent import OrchestratorAgent
 from agents.policies.principal import Principal, PrincipalError
-from agents.tools.llm import ModelContext, ModelGateError
+from agents.tools.llm import ModelContext, ModelGateError, UnavailableGenerator
 from agents.tools.ocsf import normalize as ocsf_normalize
 from compliance.attestations import AttestationError, record, store_path
 from compliance.attestations import load as load_attestations
@@ -120,7 +120,19 @@ except ModelGateError:
         "AI narrative disabled: the model gate's policy bundle or audit chain "
         "could not be opened. Reports stay deterministic."
     )
-agent = OrchestratorAgent(model_context=_model_context, intel_store=_snapshot, intel_as_of=_as_of)
+# ``direct``: every log this orchestrator sees was pasted or uploaded by the signed-in
+# user, so the prompt-injection screen records it as the user's own input, not as a
+# resource the system read (owner decision, 2026-12-06).
+agent = OrchestratorAgent(
+    model_context=_model_context,
+    intel_store=_snapshot,
+    intel_as_of=_as_of,
+    screen_channel="direct",
+)
+if isinstance(agent.generator, UnavailableGenerator):
+    # Say why, rather than letting the narrative read "not enabled". The reason
+    # names the setting to change and never quotes the configured value.
+    st.sidebar.warning(f"AI narrative disabled: {agent.generator.reason}.")
 
 
 @st.cache_data

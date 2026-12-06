@@ -19,8 +19,12 @@ inference; DESIGN.md §11, 2026-12-06):
 2. **The destination is an IP literal.** The host URL is parsed with
    :func:`agents.policies.egress.parse_address`, so a hostname (``localhost``
    included) is refused: a name means whatever the resolver answers at connect time.
-   :data:`LOOPBACK` is a fixed set no caller can widen. Any other address must also
-   be declared in the committed ``agents/policies/egress.json``, which ships empty.
+   :data:`LOOPBACK` is a fixed set no caller can widen. Any other address needs two
+   further things, and neither alone is sufficient: a declaration in the committed
+   ``agents/policies/egress.json``, which ships empty, and an ``external_network``
+   grant for the label ``llm:remote`` in the policy bundle's ``allow`` list, which
+   ships empty too (owner decision, 2026-12-06). The first names the destination and
+   the second names the action, the stage 7 rule for every other egress.
    The request URL is rebuilt from the parsed address, so what was checked is what is
    dialled.
 3. **A policy decision.** ``engine.decide(action_class="model_inference",
@@ -103,6 +107,12 @@ ACTION_LABEL: Final = "llm:generate"
 #: one record can never match two evidence-map rules.
 MODEL_PREFIX: Final = "model:"
 AUDIT_ACTION: Final = f"{MODEL_PREFIX}{ACTION_LABEL}"
+#: A model host that is not loopback is egress from the node, so it also needs a
+#: standing grant under this class and label, beside its ``egress.json`` entry. The
+#: shipped bundle answers ``external_network`` with ``require_approval`` and its
+#: ``allow`` list is empty, so the default answer is no.
+REMOTE_ACTION_CLASS: Final = "external_network"
+REMOTE_ACTION_LABEL: Final = "llm:remote"
 
 #: Backend name -> the one endpoint it calls. Closed: the reason grammar names both.
 _ENDPOINTS: Final[dict[str, str]] = {
@@ -125,7 +135,7 @@ _REASON = re.compile(
     r"model=(?P<model>[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}); "
     r"dest=(?P<dest>\?|[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}|\[[0-9a-f:]{2,39}\]:[0-9]{1,5}); "
     r"endpoint=(?P<endpoint>/api/generate|/v1/chat/completions); "
-    r"gate=(?P<gate>policy|destination)"
+    r"gate=(?P<gate>policy|destination|egress)"
 )
 
 # GBNF grammar (llama.cpp) constraining the analyst narrative to a strict JSON object
@@ -143,6 +153,14 @@ class ModelGateError(ValidationError):
 
 class ModelBlockedError(ModelGateError):
     """The policy engine answered ``deny`` or ``require_approval`` for the model call."""
+
+
+class ModelConfigurationError(ModelGateError):
+    """The configured host, model name or timeout was refused. Nothing was sent.
+
+    Its message is written to be shown: it names what to change and never quotes the
+    configured value, so it is safe in a report or on a dashboard.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +232,7 @@ class _Destination:
 
 
 def _parse_destination(host: object) -> _Destination:
-    """Parse a base URL into scheme, IP literal and port, or raise :class:`ModelGateError`.
+    """Parse a base URL into scheme, IP literal and port, or raise :class:`ModelConfigurationError`.
 
     Refused: a scheme other than http/https, userinfo, a path, query or fragment (the
     URL is rebuilt from the parsed fields, so anything else would be silently
@@ -223,30 +241,32 @@ def _parse_destination(host: object) -> _Destination:
     hostname. The message never quotes the host: it can end up in a report.
     """
     if not isinstance(host, str):
-        raise ModelGateError("model host must be a URL string")
+        raise ModelConfigurationError("model host must be a URL string")
     try:
         parts = urlsplit(host)
         port = parts.port
         hostname = parts.hostname
     except ValueError as exc:
-        raise ModelGateError("model host is not a valid URL") from exc
+        raise ModelConfigurationError("model host is not a valid URL") from exc
     if parts.scheme not in _DEFAULT_PORTS or not hostname:
-        raise ModelGateError("model host must be an http(s) URL naming an IP literal")
+        raise ModelConfigurationError("model host must be an http(s) URL naming an IP literal")
     if parts.username is not None or parts.password is not None:
-        raise ModelGateError("model host must not carry credentials")
+        raise ModelConfigurationError("model host must not carry credentials")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise ModelGateError("model host must be a base URL with no path, query or fragment")
+        raise ModelConfigurationError(
+            "model host must be a base URL with no path, query or fragment"
+        )
     try:
         address = parse_address(hostname)
     except EgressAllowlistError as exc:
-        raise ModelGateError(
+        raise ModelConfigurationError(
             "model host must be an IP literal such as 127.0.0.1; a hostname "
             "(localhost included) is refused"
         ) from exc
     if port is None:
         port = _DEFAULT_PORTS[parts.scheme]
     if not 1 <= port <= 65535:
-        raise ModelGateError("model host port must be 1..65535")
+        raise ModelConfigurationError("model host port must be 1..65535")
     return _Destination(scheme=parts.scheme, address=address, port=port)
 
 
@@ -266,15 +286,15 @@ def _authorize_destination(destination: _Destination) -> None:
     try:
         _declared_lab_hosts().require(str(destination.address), destination.port)
     except (EgressAllowlistError, EgressDenied) as exc:
-        raise ModelGateError(
-            f"model destination {destination.rendered} is not loopback and is not a "
-            "declared lab host (agents/policies/egress.json)"
+        raise ModelConfigurationError(
+            "model destination is not loopback and is not a declared lab host "
+            "(agents/policies/egress.json)"
         ) from exc
 
 
 def _validate_model(model: object) -> str:
     if not isinstance(model, str) or not _MODEL.fullmatch(model):
-        raise ModelGateError(f"model name must match {_MODEL.pattern!r}")
+        raise ModelConfigurationError(f"model name must match {_MODEL.pattern!r}")
     return model
 
 
@@ -285,7 +305,7 @@ def _validate_timeout(timeout: object) -> float:
         or not math.isfinite(timeout)
         or timeout <= 0
     ):
-        raise ModelGateError("timeout must be a positive, finite number of seconds")
+        raise ModelConfigurationError("timeout must be a positive, finite number of seconds")
     return float(timeout)
 
 
@@ -342,8 +362,10 @@ def _send_gated(
     the same reason, so the model recorded is the model sent.
 
     A refused destination is recorded as a ``deny`` (``gate=destination``) before the
-    refusal is raised; a policy outcome is recorded as the engine's own decision
-    (``gate=policy``). Both happen before the transport is touched.
+    refusal is raised; a non-loopback destination with no ``external_network`` grant
+    is recorded as the engine's decision (``gate=egress``); and the class outcome is
+    recorded as the engine's own decision (``gate=policy``). All of it happens before
+    the transport is touched.
     """
     context, transport = generator.context, generator.transport
     host, model, timeout = generator.host, generator.model, generator.timeout
@@ -364,7 +386,26 @@ def _send_gated(
         raise
 
     try:
+        # Off the node: the destination is declared, and the action must be granted
+        # too. Recorded only when it refuses, so one call is still one record.
+        if destination.address not in LOOPBACK:
+            grant = context.engine.decide(
+                action_class=REMOTE_ACTION_CLASS, label=REMOTE_ACTION_LABEL
+            )
+            if grant.decision != "allow":
+                _record(
+                    context,
+                    decision=grant.decision,
+                    reason=_reason(backend, model, rendered, "egress"),
+                )
+                raise ModelBlockedError(
+                    "model call blocked by policy: a model host that is not loopback needs "
+                    f"an {REMOTE_ACTION_CLASS} grant for {REMOTE_ACTION_LABEL!r} "
+                    f"({grant.decision})"
+                )
         decision = context.engine.decide(action_class=ACTION_CLASS, label=ACTION_LABEL)
+    except ModelGateError:
+        raise
     except Exception as exc:  # a gate that cannot decide has not allowed
         raise ModelGateError(f"model gate could not decide ({type(exc).__name__})") from exc
     _record(context, decision=decision.decision, reason=_reason(backend, model, rendered, "policy"))
@@ -587,6 +628,24 @@ class LlamaCppGenerator:
         return parsed
 
 
+@dataclass(frozen=True, slots=True)
+class UnavailableGenerator:
+    """Stands in for a generator the environment's configuration could not build.
+
+    ``resolve_generator`` used to return ``None`` here, which a report rendered as
+    "not enabled": an operator whose ``OLLAMA_HOST`` named ``localhost`` lost the
+    narrative with nothing saying why (owner decision, 2026-12-06). This carries the
+    reason instead. It holds no transport and no context, so it cannot send; every
+    call raises :class:`ModelConfigurationError` with the reason.
+    """
+
+    reason: str
+
+    def generate(self, prompt: str, *, system: str | None = None) -> str:
+        """Always raises :class:`ModelConfigurationError`. Nothing is sent."""
+        raise ModelConfigurationError(self.reason)
+
+
 def resolve_generator(context: ModelContext, env: dict[str, str] | None = None) -> Generator | None:
     """Build the configured local generator, or ``None`` to keep output deterministic.
 
@@ -600,10 +659,12 @@ def resolve_generator(context: ModelContext, env: dict[str, str] | None = None) 
       server is unreachable).
     - ``LLM_BACKEND`` (``ollama``): ``ollama`` or ``llamacpp``.
 
-    Returns ``None`` (rather than raising) if the configured host or model name is
-    invalid, so a misconfiguration degrades to the deterministic report instead of
-    breaking it. A host that is a name rather than an IP literal is such a
-    misconfiguration: ``OLLAMA_HOST=http://localhost:11434`` yields ``None``.
+    Returns ``None`` only when the narrative is switched off. If the configured host
+    or model name is refused, it returns an :class:`UnavailableGenerator` carrying the
+    reason rather than raising, so a misconfiguration still degrades to the
+    deterministic report, and the report says what to change. A host that is a name
+    rather than an IP literal is such a misconfiguration:
+    ``OLLAMA_HOST=http://localhost:11434`` yields one whose reason names 127.0.0.1.
     """
     if not isinstance(context, ModelContext):
         raise ModelGateError("resolve_generator needs a ModelContext (policy, audit, principal)")
@@ -623,5 +684,5 @@ def resolve_generator(context: ModelContext, env: dict[str, str] | None = None) 
         return OllamaGenerator(
             context=context, host=environ.get("OLLAMA_HOST", DEFAULT_HOST), model=model
         )
-    except ValidationError:
-        return None
+    except ValidationError as exc:
+        return UnavailableGenerator(reason=str(exc))

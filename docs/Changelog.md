@@ -19,14 +19,17 @@ All notable changes to this project. Versions correspond to git tags.
   `PEP-MODEL-GATE`, which counts these decisions as allowed, blocked or held.
   **Behaviour changes:** a model host must be an IP literal, so
   `OLLAMA_HOST=http://localhost:11434` no longer works and must become
-  `http://127.0.0.1:11434`; a non-loopback model host must also be declared in
-  `agents/policies/egress.json`; generators and `resolve_generator` require a
+  `http://127.0.0.1:11434`, and the report now says so where it used to read "not
+  enabled"; a non-loopback model host must be declared in `agents/policies/egress.json`
+  **and** granted with `"llm:remote"` in the bundle's `allow` list; generators and `resolve_generator` require a
   `ModelContext`, and the `allowed_hosts` field is removed; `OrchestratorAgent()` with no
   `model_context` produces no AI narrative; `cli/run_incident.py`,
   `cli/batch_run_incidents.py` and the two KB-answer scripts take `--caller` and
   `--policy`, and the CLIs take `--audit` (default `data/agents/audit.log`). The
   dashboard, CLI and orchestrator paths also now record the prompt-injection screen's
-  decision, which they ran without recording. Not covered yet: the embedder
+  decision, which they ran without recording. The dashboard records it as *direct*
+  (`screen:prompt_injection.direct`), since the log there is the signed-in user's own
+  input; every other path stays *indirect*. Not covered yet: the embedder
   (`rag/embeddings.py`). See `docs/POLICY_AND_AUDIT.md`, *Model inference*.
 - **Assembled incidents carry ATT&CK coverage (`pipeline/coverage.py`, P7).** Each incident
   the detection cycle reports now lists the techniques a committed behavioral rule matched

@@ -52,11 +52,14 @@ from agents.tools.llm import (
     AUDIT_ACTION,
     LOOPBACK,
     MODEL_PREFIX,
+    REMOTE_ACTION_LABEL,
     LlamaCppGenerator,
     ModelBlockedError,
+    ModelConfigurationError,
     ModelContext,
     ModelGateError,
     OllamaGenerator,
+    UnavailableGenerator,
     parse_reason,
     resolve_generator,
 )
@@ -443,28 +446,73 @@ def test_the_loopback_set_is_fixed_and_no_field_widens_it(tmp_path: Path) -> Non
     assert not hasattr(llm, "DEFAULT_ALLOWED_HOSTS")
 
 
-def test_a_non_loopback_host_needs_the_committed_egress_allow_list(
+def test_a_non_loopback_host_needs_a_declaration_and_a_grant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Shipped state: the list is empty, so every non-loopback destination is refused."""
+    """Two controls, neither sufficient alone: ``egress.json`` and an ``external_network`` grant.
+
+    Shipped state: the allow-list is empty and the bundle grants nothing, so every
+    non-loopback destination is refused twice over.
+    """
     lab = "http://192.0.2.10:11434"  # RFC 5737 documentation address; never dialled
     assert len(EgressAllowlist.load()) == 0
+    shipped = load_bundle(DEFAULT_BUNDLE_PATH)
+    assert (
+        shipped.decide(action_class="external_network", label=REMOTE_ACTION_LABEL).decision
+        == "require_approval"
+    )
     with pytest.raises(ModelGateError, match="not a declared lab host"):
         OllamaGenerator(context=_context(tmp_path), host=lab, transport=_Stub())
+
+    # A grant with no declaration: still refused at the destination.
+    granted = PolicyEngine(allow=[REMOTE_ACTION_LABEL])
+    stub = _Stub()
+    gen = OllamaGenerator(context=_context(tmp_path / "grant-only", granted), transport=stub)
+    gen.host = lab
+    with pytest.raises(ModelGateError, match="not a declared lab host"):
+        gen.generate(_PROMPT_MARK)
+    assert stub.calls == []
 
     declared = EgressAllowlist(
         [LabHost(ipaddress.ip_address("192.0.2.10"), 11434, "test: declared lab model host")]
     )
     monkeypatch.setattr(llm, "_declared_lab_hosts", lambda: declared)
-    stub = _Stub()
-    context = _context(tmp_path)
+
+    # A declaration with no grant: held, recorded, and nothing is sent.
+    ungranted = _context(tmp_path / "declared-only")
+    with pytest.raises(ModelBlockedError, match="llm:remote"):
+        OllamaGenerator(context=ungranted, host=lab, transport=stub).generate(_PROMPT_MARK)
+    assert stub.calls == []
+    (held,) = _records(ungranted.audit.path)
+    assert held["decision"] == "require_approval"
+    assert parse_reason(held["reason"])["gate"] == "egress"
+    assert parse_reason(held["reason"])["dest"] == "192.0.2.10:11434"
+
+    # Both: sent, and recorded once.
+    context = _context(tmp_path / "both", granted)
     OllamaGenerator(context=context, host=lab, transport=stub).generate("facts")
     assert [call[0] for call in stub.calls] == ["http://192.0.2.10:11434/api/generate"]
-    assert parse_reason(_records(context.audit.path)[0]["reason"])["dest"] == "192.0.2.10:11434"
-    # The port is part of the declaration, and the refusal does not list what is declared.
+    (sent,) = _records(context.audit.path)
+    assert sent["decision"] == "allow" and parse_reason(sent["reason"])["gate"] == "policy"
+
+    # The grant does not override the kill switch.
+    killed = _context(
+        tmp_path / "killed", PolicyEngine(allow=[REMOTE_ACTION_LABEL], deny=[ACTION_LABEL])
+    )
+    with pytest.raises(ModelBlockedError):
+        OllamaGenerator(context=killed, host=lab, transport=stub).generate("facts")
+    # The port is part of the declaration, and the refusal names no address at all.
     with pytest.raises(ModelGateError) as info:
         OllamaGenerator(context=context, host="http://192.0.2.10:8080", transport=stub)
-    assert "192.0.2.10:11434" not in str(info.value)
+    assert "192.0.2.10" not in str(info.value)
+    assert len(stub.calls) == 1
+
+
+def test_loopback_needs_no_external_network_grant(tmp_path: Path) -> None:
+    """The local model keeps working under the shipped bundle, which grants nothing."""
+    context = _context(tmp_path, load_bundle(DEFAULT_BUNDLE_PATH))
+    stub = _Stub()
+    OllamaGenerator(context=context, transport=stub).generate("facts")
     assert len(stub.calls) == 1
 
 
@@ -535,14 +583,50 @@ def test_resolve_generator_needs_a_context(tmp_path: Path) -> None:
         resolve_generator()  # type: ignore[call-arg]
 
 
-def test_resolve_generator_degrades_on_a_hostname_and_keeps_the_context(tmp_path: Path) -> None:
+def test_resolve_generator_degrades_on_a_hostname_and_says_why(tmp_path: Path) -> None:
+    """A refused configuration used to become ``None``, which reads as "not enabled"."""
     context = _context(tmp_path)
-    assert resolve_generator(context, {"OLLAMA_HOST": "http://localhost:11434"}) is None
-    assert resolve_generator(context, {"LLM_MODEL": "a|b"}) is None
     assert resolve_generator(context, {"LLM_NARRATIVE": "off"}) is None
-    for env, cls in (({}, OllamaGenerator), ({"LLM_BACKEND": "llamacpp"}, LlamaCppGenerator)):
+    for env, expected in (
+        ({"OLLAMA_HOST": "http://localhost:11434"}, "127.0.0.1"),
+        ({"LLM_MODEL": "a|b"}, "model name"),
+        ({"OLLAMA_HOST": "http://192.0.2.10:11434"}, "not a declared lab host"),
+    ):
         generator = resolve_generator(context, env)
-        assert isinstance(generator, cls) and generator.context is context
+        assert isinstance(generator, UnavailableGenerator), env
+        assert expected in generator.reason
+        # The reason is shown to people, so it never quotes what was configured.
+        for value in env.values():
+            assert value not in generator.reason and "192.0.2.10" not in generator.reason
+        with pytest.raises(ModelConfigurationError):
+            generator.generate(_PROMPT_MARK)
+    for good, cls in (({}, OllamaGenerator), ({"LLM_BACKEND": "llamacpp"}, LlamaCppGenerator)):
+        built = resolve_generator(context, good)
+        assert isinstance(built, cls) and built.context is context
+
+
+def test_a_refused_configuration_is_named_in_the_report_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: ``OLLAMA_HOST`` naming ``localhost`` no longer fails silently."""
+    monkeypatch.setenv("LLM_NARRATIVE", "on")
+    monkeypatch.setenv("LLM_BACKEND", "ollama")
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
+    context = _context(tmp_path)
+    agent = OrchestratorAgent(model_context=context)
+    assert isinstance(agent.generator, UnavailableGenerator)
+    assert not hasattr(agent.generator, "transport"), "a stand-in must not be able to send"
+    agent.process_log(
+        "Failed password for root from 10.0.0.5 port 22 ssh2",
+        report_path=str(tmp_path / "report.md"),
+    )
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "model configuration was refused" in report and "127.0.0.1" in report
+    assert "not enabled" not in report and "localhost:11434" not in report
+    # The screen ran and was recorded; no model call was attempted, so the gate wrote none.
+    assert [r["action"] for r in _records(context.audit.path)] == [
+        "screen:prompt_injection.indirect"
+    ]
 
 
 # ----------------------------------------------------- threading: the orchestrator
@@ -784,6 +868,58 @@ def test_the_shipped_entry_points_give_the_orchestrator_a_context() -> None:
         assert calls, f"{name} no longer builds an orchestrator; update this guard"
         for call in calls:
             assert any(kw.arg == "model_context" for kw in call.keywords), name
+            channel = next((kw.value for kw in call.keywords if kw.arg == "screen_channel"), None)
+            # Only the dashboard's logs are a signed-in user's own input. The CLIs read
+            # a log an operator named, which stays the default, ``indirect``.
+            if name == "dashboard/app.py":
+                assert isinstance(channel, ast.Constant) and channel.value == "direct", name
+            else:
+                assert channel is None, name
+
+
+@pytest.mark.parametrize(
+    ("channel", "action"),
+    [
+        ("direct", "screen:prompt_injection.direct"),
+        ("indirect", "screen:prompt_injection.indirect"),
+    ],
+)
+@pytest.mark.parametrize("sequence", [False, True])
+def test_the_orchestrator_records_the_screen_under_the_callers_channel(
+    channel: str, action: str, sequence: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dashboard's path: a user's own log is recorded as ``direct``, on both tabs."""
+    monkeypatch.setenv("LLM_NARRATIVE", "on")
+    monkeypatch.setenv("LLM_BACKEND", "ollama")
+    monkeypatch.setenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+    context = _context(tmp_path)
+    agent = OrchestratorAgent(model_context=context, screen_channel=channel)  # type: ignore[arg-type]
+    assert isinstance(agent.generator, OllamaGenerator)
+    agent.generator.transport = _Stub()
+    log = "Failed password for root from 10.0.0.5 port 22 ssh2"
+    report = str(tmp_path / "report.md")
+    if sequence:
+        agent.process_sequence([log, log], report_path=report)
+    else:
+        agent.process_log(log, report_path=report)
+    assert [r["action"] for r in _records(context.audit.path)] == [action, "model:llm:generate"]
+
+
+def test_an_unknown_channel_withholds_the_narrative(tmp_path: Path) -> None:
+    """The channel set is closed: anything else stops the screen, so nothing is sent."""
+    context = _context(tmp_path)
+    stub = _Stub()
+    generator = OllamaGenerator(context=context, transport=stub)
+    soc = {"event_type": "auth_failure", "indicators": ["10.0.0.5"]}
+    out = _build_narrative(
+        soc,
+        {},
+        generator,
+        screen_audit=context.audit,
+        screen_channel="trusted",  # type: ignore[arg-type]
+    )
+    assert stub.calls == [] and "could not run" in out
+    assert _records(context.audit.path) == []
 
 
 # ------------------------------------------------------- llm.py: one path to the wire
@@ -872,23 +1008,47 @@ def _ungated_transport_use(source: str) -> list[str]:
         for target in ast.walk(element)
         if isinstance(target, ast.Name)
     }
-    sends, decides, records = [], [], []
+    sends, decides = [], []
     for node in ast.walk(gate):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if (isinstance(func, ast.Name) and func.id in bound and func.id == "transport") or (
+        if (isinstance(func, ast.Name) and func.id in bound) or (
             isinstance(func, ast.Attribute) and func.attr == "transport"
         ):
             sends.append(node.lineno)
         elif isinstance(func, ast.Attribute) and func.attr == "decide":
             decides.append(node.lineno)
-        elif isinstance(func, ast.Name) and func.id == "_record":
-            records.append(node.lineno)
+    # A record that *dominates* the send: an unconditional statement of the gate's own
+    # body. One nested in an ``if``, a ``try`` or an ``except`` runs on some paths only,
+    # and a rule that accepted "a record somewhere above the send" passed a gate whose
+    # only remaining record was inside a branch (measured: the first version of this
+    # guard missed exactly that plant once the gate gained a conditional record).
+    unconditional = [
+        stmt.lineno
+        for stmt in gate.body
+        if isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Name)
+        and stmt.value.func.id == "_record"
+    ]
+    top_level_sends = [
+        stmt.lineno
+        for stmt in gate.body
+        if any(
+            isinstance(sub, ast.Call) and getattr(sub, "lineno", 0) in sends
+            for sub in ast.walk(stmt)
+        )
+        and isinstance(stmt, ast.Return)
+    ]
     if len(sends) != 1:
         problems.append(f"the gate calls the transport {len(sends)} times, not once")
-    elif not decides or not records or sends[0] <= max(decides) or sends[0] <= max(records):
-        problems.append("the gate sends before it has decided and recorded")
+    elif len(top_level_sends) != 1:
+        problems.append("the gate's send is not its own final, unconditional statement")
+    elif not unconditional or max(unconditional) >= sends[0]:
+        problems.append("no unconditional record precedes the send")
+    elif not decides or min(decides) >= max(unconditional):
+        problems.append("the gate records before it has decided")
     return problems
 
 

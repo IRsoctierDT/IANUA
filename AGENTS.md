@@ -928,9 +928,17 @@ the whole of what is licensed:
   operator stops every model call with one deny-list label, `llm:generate`. An agent
   must not read "gated" as "approved per call".
 - **The destination is an IP literal.** `127.0.0.1` and `::1` are a fixed set no caller
-  can widen; any other address must also be declared in `agents/policies/egress.json`,
-  which ships empty. A hostname is refused for the reason the lab-host definition above
-  gives, and that includes `localhost`, which the previous allow-list accepted.
+  can widen. A hostname is refused for the reason the lab-host definition above gives,
+  and that includes `localhost`, which the previous allow-list accepted. A refused
+  configuration is named in the report and on the dashboard, without quoting the value,
+  where it used to read "not enabled".
+- **A model host that is not loopback is egress, and takes both controls.** It must be
+  declared in `agents/policies/egress.json` **and** the bundle's `allow` list must grant
+  the label `llm:remote` under `external_network`. Both ship empty, so the default answer
+  is no twice over. This is stage 7's "neither alone is sufficient" applied here; the
+  first version of this amendment let the class's standing `allow` stand in for the
+  grant, and the owner closed that the same day. The grant does not override the kill
+  switch: a deny-listed `llm:generate` still stops the call.
 - **The record holds the principal, backend, model name, destination and endpoint —
   never the prompt, the response, a digest of either, or their lengths.** The prompt is
   built from telemetry; a digest of a low-entropy prompt is a dictionary oracle.
@@ -940,12 +948,16 @@ behind this gate yet and still accepts `localhost`; it joins in a later phase. T
 has no report-only mode. A record is written before the request, so it shows a call was
 decided, not that the server answered. The principal is what the caller claimed
 (`agents/policies/principal.py`), not a verified identity. An injected `transport` is the
-test seam and is trusted to go where the gate tells it. A non-loopback model host is
-permitted by the class's standing `allow` plus an `egress.json` entry. That is weaker
-than stage 7's rule for other egress, where the action half is a named grant in the
-bundle's `allow` list: here the action half is the class default. Declaring such a host
-sends prompts built from telemetry off the node, so adding one is the owner's decision
-under the §5.1 external-network gate and never an agent's.
+test seam and is trusted to go where the gate tells it. Granting `llm:remote` and
+declaring a host sends prompts built from telemetry off the node, so both edits are the
+owner's decision under the §5.1 external-network gate and never an agent's; and because
+an allow-list entry matches on the label alone (`docs/POLICY_AND_AUDIT.md`), the grant is
+for that string in any class. The dashboard records the signed-in identity as the
+caller, which is only as strong as the sign-in behind it: the owner has directed a
+passkey or hardware-key factor for the dashboard, which is a separate change to
+`dashboard/auth_gate.py` and the identity provider's configuration and is **not** made
+here. The dashboard labels its screen records `direct`, since the log there is the
+signed-in user's own input; every other path stays `indirect`.
 `cli/` supplies the context but stays outside the lint, type and coverage gates.
 
 ### 5.1 Approval Gates (human-in-the-loop)
