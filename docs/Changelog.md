@@ -282,6 +282,16 @@ All notable changes to this project. Versions correspond to git tags.
   account could verify the chain, the next record undoes that. Not closed: a process that
   opened the lock while it was still wide keeps its hold until it exits (`lslocks` names
   it), and the wait itself is still unbounded. See `DESIGN.md` §11, 2026-12-06.
+- **A writer stuck behind the audit chain's lock now says so.** The wait still has no
+  deadline, so no record is refused, but it used to be silent. After 10 seconds, and every 60
+  seconds after that, the waiting process logs a warning to the `ianua.audit.lock` logger
+  (stderr unless you configure a handler) naming the lock file, its own pid and how long it
+  has waited; a second line records when the wait ends. A verifier waiting behind a writer is
+  reported the same way. The warning cannot name the holder: use `lslocks` on Linux or `lsof`
+  on the lock file. The 10 seconds comes from 19 measurement rounds in which the longest
+  legitimate wait was 0.2 seconds; a verification of a chain past roughly 1.7 million entries
+  (extrapolated, not measured) would also be reported. Nothing on the dashboard or in the
+  SLI report shows a stalled writer yet.
 - **`office_app_spawns_shell` no longer labels every match as PowerShell.** The rule
   matches an Office parent spawning `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wscript.exe`
   or `mshta.exe`, but was tagged `T1059.001`, so a Word-spawns-`cmd.exe` event carried the

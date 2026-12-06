@@ -40,9 +40,12 @@ import errno
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
+import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -335,6 +338,96 @@ def _restrict_lock_to_owner(descriptor: int, path: Path) -> None:
         os.fchmod(descriptor, mode & _LOCK_OWNER_BITS)
 
 
+#: Where a wait on a chain lock is reported. A process log and not the chain:
+#: the chain is the thing the waiter cannot write. With no handler configured,
+#: ``logging`` prints a warning to stderr, which is where the scheduled CLIs'
+#: operators already look.
+_LOCK_LOG = logging.getLogger("ianua.audit.lock")
+
+#: How long a wait on a chain lock lasts before it is reported, and how often
+#: the report repeats while the wait goes on. The wait itself has no limit.
+#: Chosen from measurement, recorded in ``DESIGN.md`` §11 (2026-12-06): the
+#: longest legitimate hold is a verifier reading the whole chain under the
+#: shared lock, and the first value has to sit above that for a chain of a
+#: realistic length or every scheduled verification would be reported.
+SLOW_LOCK_WARNING_SECONDS = 10.0
+SLOW_LOCK_REPEAT_SECONDS = 60.0
+
+
+def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) -> None:
+    """Take ``operation`` on ``descriptor``, waiting without limit, and say so if it is slow.
+
+    The wait stays unbounded for the reason :meth:`AuditLogger._exclusive`
+    gives: a deadline would refuse records that a wait would have written. What
+    an unbounded wait lacked was any sign of itself — a writer behind a stuck
+    holder was a process that printed nothing. This keeps the wait and adds
+    the sign.
+
+    The lock is tried without blocking first, so the uncontended call starts
+    no thread. Only when it is held does a watcher thread start, and then this
+    thread makes the **same blocking** ``flock`` as before. A retry loop was
+    the alternative and was refused: a waiter that polls has left the kernel's
+    wait queue and takes the lock only if a retry happens to land while it is
+    free. The watcher logs after :data:`SLOW_LOCK_WARNING_SECONDS` and every
+    :data:`SLOW_LOCK_REPEAT_SECONDS` after that; an acquire that was reported
+    as slow is reported again when it completes, so the log shows the wait end.
+
+    **What the report cannot say.** ``flock`` does not name its holder, and
+    finding one means reading ``/proc/locks`` or running ``lslocks`` or
+    ``lsof``, which this module does not do (no subprocess). The message names
+    the lock file and those commands instead.
+
+    If the watcher cannot be started the wait goes ahead unreported: the lock
+    is the control and the report is not. Raises ``OSError`` exactly as
+    ``fcntl.flock`` does.
+    """
+    try:
+        fcntl.flock(descriptor, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        return
+
+    started = time.monotonic()
+    acquired = threading.Event()
+    reported = threading.Event()
+
+    def watch() -> None:
+        delay = SLOW_LOCK_WARNING_SECONDS
+        while not acquired.wait(delay):
+            reported.set()
+            _LOCK_LOG.warning(
+                "audit lock %r has been held by another process for %.0fs and pid %d is "
+                "still waiting to take it; nothing gated on this chain can proceed until "
+                "it is released (find the holder with `lslocks` on Linux or `lsof` on the "
+                "lock file)",
+                str(path),
+                time.monotonic() - started,
+                os.getpid(),
+            )
+            delay = SLOW_LOCK_REPEAT_SECONDS
+
+    watcher = threading.Thread(target=watch, name="audit-lock-watch", daemon=True)
+    watching = True
+    try:
+        watcher.start()
+    except RuntimeError:
+        watching = False
+    try:
+        fcntl.flock(descriptor, operation)
+    finally:
+        acquired.set()
+        if watching:
+            watcher.join()
+    if reported.is_set():
+        _LOCK_LOG.warning(
+            "audit lock %r was taken by pid %d after waiting %.0fs",
+            str(path),
+            os.getpid(),
+            time.monotonic() - started,
+        )
+
+
 def _opener_owner_only(path: str, flags: int) -> int:
     """``open()`` opener: create files 0o600, and open nothing but a regular file.
 
@@ -617,13 +710,15 @@ class AuditLogger:
         happened, and a verifier legitimately holding the shared lock over a
         long chain would then cost that evidence instead of delaying it. What
         can still hold this after the owner-only rule is this account, root,
-        and a descriptor opened while the lock was wide.
+        and a descriptor opened while the lock was wide. A wait that outlasts
+        :data:`SLOW_LOCK_WARNING_SECONDS` is reported to the process log and
+        goes on waiting: see :func:`_flock_reporting_a_slow_wait`.
         """
         self._lock_path.parent.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
         descriptor = _open_regular_descriptor(self._lock_path, _LOCK_OPEN_FLAGS)
         try:
             _restrict_lock_to_owner(descriptor, self._lock_path)
-            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            _flock_reporting_a_slow_wait(descriptor, fcntl.LOCK_EX, self._lock_path)
             try:
                 yield
             finally:
@@ -664,7 +759,7 @@ class AuditLogger:
             return
         descriptor = _open_regular_descriptor(self._lock_path, _LOCK_OPEN_FLAGS & ~os.O_CREAT)
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_SH)
+            _flock_reporting_a_slow_wait(descriptor, fcntl.LOCK_SH, self._lock_path)
             try:
                 yield
             finally:
