@@ -102,6 +102,7 @@ def test_empty_action_raises(engine: PolicyEngine, bad: str) -> None:
 _ALL_CLASSES = [
     "read_only",
     "collection",
+    "model_inference",
     "containment",
     "destructive",
     "external_network",

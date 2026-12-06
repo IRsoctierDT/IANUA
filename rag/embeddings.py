@@ -3,10 +3,28 @@
 
 """Embedding backends for the RAG pipeline.
 
-`OllamaEmbedder` calls a LOCAL Ollama server for embeddings. Per AGENTS.md §5
-(default-deny egress) it is constrained to an explicit host allow-list, uses a
-bounded timeout, and fails closed on any error -- it never silently returns a
-partial or zero vector.
+`OllamaEmbedder` calls a LOCAL Ollama server for embeddings. It checks the host
+against an allow-list when it is constructed, uses a bounded timeout, and fails
+closed on any error -- it never silently returns a partial or zero vector.
+
+**What that allow-list does not cover, stated because an earlier version of this
+docstring claimed the AGENTS.md §5 default-deny posture outright** (read from the
+code below on 2026-12-06, not measured against a live server):
+
+* The check runs in ``__post_init__`` only. The dataclass is mutable and ``embed``
+  does not re-check, so a ``host`` assigned after construction is not validated.
+* ``allowed_hosts`` is a caller-supplied field, so any caller can widen it, and the
+  default set includes the name ``localhost``, which is resolved at connect time.
+* The transport is a bare ``urllib.request.urlopen``. The default opener honours
+  ``http_proxy`` from the environment and follows HTTP redirects, so a request
+  addressed to loopback can leave for a host the allow-list never saw.
+  ``agents/tools/llm.py`` measured and closed both for text generation.
+* There is no policy decision and no audit record on an embedding call.
+
+Hardening the transport and joining the model gate in ``agents/tools/llm.py``
+(action class ``model_inference``) arrive in a later phase (owner decision,
+2026-12-06; DESIGN.md §11). Until then this module is a loopback convenience with
+a construction-time host check, not an enforced egress control.
 
 Only the Python standard library is used (urllib), so the package has no extra
 runtime dependency. Tests inject a fake transport; no network is touched in CI.

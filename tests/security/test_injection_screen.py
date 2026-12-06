@@ -224,7 +224,7 @@ def test_an_unwritable_chain_location_raises(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------- writer exclusivity
-_OTHER_WRITER_PREFIXES = ("tool:", "containment:", "sandbox:")
+_OTHER_WRITER_PREFIXES = ("tool:", "containment:", "sandbox:", "model:")
 _SHIPPED = ("agents", "mcp", "rag", "scripts", "dashboard", "pipeline", "compliance", "collect")
 
 
