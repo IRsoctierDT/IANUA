@@ -137,13 +137,14 @@ from agents.policies.audit import (  # noqa: E402
 from agents.policies.bundle import DEFAULT_BUNDLE_PATH, PolicyBundleError, load_bundle  # noqa: E402
 from agents.tools.behavior_runtime import load_behavioral_rules  # noqa: E402
 from agents.tools.guarded import ToolBlockedError, enforce  # noqa: E402
-from attack import AttackError  # noqa: E402
+from attack import AttackError, load_corpus  # noqa: E402
 from correlation import Incident, ThresholdError, Thresholds  # noqa: E402
 from pipeline import (  # noqa: E402
     DEFAULT_BATCH,
     DEFAULT_LOOKBACK,
     CursorError,
     CycleResult,
+    IncidentCoverage,
     cursor_path,
     load_cursor,
     reference,
@@ -293,10 +294,66 @@ def _reportable(result: CycleResult, *, include_seen: bool) -> tuple[Incident, .
     return result.incidents if include_seen else result.fresh
 
 
+def _coverage_by_reference(result: CycleResult) -> dict[str, IncidentCoverage]:
+    """Coverage keyed by incident reference, for the two renderers below."""
+    return {item.reference: item for item in result.coverage}
+
+
+def _attack_block(coverage: IncidentCoverage | None) -> dict[str, object] | None:
+    """One incident's ATT&CK coverage as JSON, or ``None`` when none was stamped.
+
+    ``events_eligible`` rides beside the techniques on purpose: an empty list
+    with zero eligible events means no sensor on this incident could have
+    matched a rule, which is a coverage gap and not a clean result.
+    """
+    if coverage is None:
+        return None
+    return {
+        "version": coverage.attack_version,
+        "events_eligible": coverage.events_eligible,
+        "events_matched": coverage.events_matched,
+        "techniques": [
+            {
+                "technique_id": item.technique_id,
+                "name": item.name,
+                "events": item.event_count,
+                "event_ids": list(item.event_ids),
+                "rules": list(item.rules),
+            }
+            for item in coverage.techniques
+        ],
+    }
+
+
+def _attack_text(coverage: IncidentCoverage | None) -> str:
+    """The same, as one indented line under an incident."""
+    if coverage is None:
+        return ""
+    if not coverage.observable:
+        return (
+            f"      ATT&CK {coverage.attack_version}: not observable — none of "
+            f"{coverage.events} event(s) carries a signal a behavioral rule reads"
+        )
+    if not coverage.techniques:
+        return (
+            f"      ATT&CK {coverage.attack_version}: no rule matched "
+            f"{coverage.events_eligible} eligible event(s)"
+        )
+    listed = ", ".join(
+        f"{item.technique_id} {item.name} ({item.event_count} event(s))"
+        for item in coverage.techniques
+    )
+    return (
+        f"      ATT&CK {coverage.attack_version}: {listed} — rule matches on "
+        f"{coverage.events_matched} of {coverage.events_eligible} eligible event(s)"
+    )
+
+
 def _report(
     result: CycleResult, *, elapsed: float, advancing: bool, include_seen: bool = False
 ) -> dict[str, object]:
     """The run's outcome as JSON-serializable data, for a machine reader."""
+    coverage = _coverage_by_reference(result)
     return {
         "events_read": result.events_read,
         "idle": result.idle,
@@ -315,6 +372,7 @@ def _report(
                 "domains": sorted(incident.domains),
                 "events": len(incident.event_ids),
                 "entities": [entity.key for entity in incident.entities],
+                "attack": _attack_block(coverage.get(reference(incident))),
             }
             for incident in _reportable(result, include_seen=include_seen)
         ],
@@ -358,6 +416,7 @@ def _print_text(
             f"  {hit.rule} ({hit.level}) · {hit.event_id} · "
             f"ATT&CK {hit.attack_version}: {', '.join(hit.techniques)}"
         )
+    coverage = _coverage_by_reference(result)
     for incident in _reportable(result, include_seen=include_seen):
         print(
             f"  {reference(incident)}  score={incident.score:>3}  "
@@ -365,6 +424,9 @@ def _print_text(
             f"domains={','.join(sorted(incident.domains))}  "
             f"entities={','.join(entity.key for entity in incident.entities)}"
         )
+        line = _attack_text(coverage.get(reference(incident)))
+        if line:
+            print(line)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -499,6 +561,7 @@ def _run(
                 batch=args.batch,
                 lookback=args.lookback,
                 behavioral_rules=load_behavioral_rules(),
+                corpus=load_corpus(),
             )
     except (AttackError, CursorError, StoreError, sqlite3.Error, ValueError, OSError) as exc:
         # sqlite3.Error is neither an OSError nor a StoreError, so a corrupt or

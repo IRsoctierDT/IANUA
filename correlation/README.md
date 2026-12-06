@@ -175,8 +175,11 @@ for incident in assemble(window, thresholds=Thresholds(max_entity_fanout=25)):
 ## What is not here
 
 **ATT&CK stamping** — that is P7 in `docs/DETECTION_INTELLIGENCE_PLAN.md` and
-belongs to the mapping engine, which already resolves against the pinned
-corpus. A second mapping path here would be unreviewed.
+lives in `pipeline/coverage.py`, which joins assembled incidents to the technique
+references the committed behavioral corpus already carries and re-validates each
+against the pinned release. A second mapping path here would be unreviewed, so
+this package still imports nothing that could name a technique (asserted by
+`tests/security/test_coverage_hardening.py`).
 
 **Host-qualified principals** — `root@web-01` would recover the links the
 host-scoping rule conservatively drops. It needs host resolution to have run
