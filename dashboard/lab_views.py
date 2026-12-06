@@ -13,7 +13,7 @@ from pathlib import Path
 import streamlit as st
 
 from correlation import CorrelationError
-from dashboard.lab_soc import MAX_EVENTS, soc_snapshot
+from dashboard.lab_soc import MAX_EVENTS, attack_cell, soc_snapshot
 from store import StoreError
 from store.lab_pci import (
     PCI_REQUIREMENTS,
@@ -187,6 +187,16 @@ def _soc(root: Path) -> None:
     else:
         st.info("No dated events in this reporting window.")
     if snapshot.incidents:
+        if snapshot.coverage_unavailable:
+            st.warning(
+                "ATT&CK coverage is unavailable: the behavioral rule index or the "
+                "pinned corpus failed validation. Incidents are shown without techniques."
+            )
+        st.caption(
+            "ATT&CK column: techniques a committed behavioral rule matched on a "
+            "member event, with the event count. A match is detection evidence, "
+            "not confirmation that the technique was used."
+        )
         st.dataframe(
             [
                 {
@@ -194,10 +204,13 @@ def _soc(root: Path) -> None:
                     "Events": i.event_count,
                     "Domains": ", ".join(i.domains),
                     "Vendors": ", ".join(i.vendors),
+                    "ATT&CK (behavioral)": attack_cell(
+                        snapshot.coverage[n] if n < len(snapshot.coverage) else None
+                    ),
                     "Reason": "; ".join(i.reasons),
                     "Event references": ", ".join(i.event_ids[:5]),
                 }
-                for i in snapshot.incidents
+                for n, i in enumerate(snapshot.incidents)
             ],
             width="stretch",
             hide_index=True,

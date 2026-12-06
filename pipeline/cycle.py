@@ -41,11 +41,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from correlation import DEFAULT_THRESHOLDS, Incident, Thresholds, assemble
+from pipeline.coverage import IncidentCoverage, stamp
 from pipeline.cursor import Cursor
 from store import MAX_QUERY_LIMIT, EventStore, Query
 
 if TYPE_CHECKING:
     from agents.tools.behavior_runtime import BehavioralRules
+    from attack import Corpus
 
 #: Events considered in one cycle. Bounded so a backlog is worked through over
 #: several scheduled runs rather than in one unbounded read: the store's own
@@ -140,6 +142,12 @@ class CycleResult:
     fresh: tuple[Incident, ...] = field(default_factory=tuple)
 
     detection_hits: tuple[DetectionHit, ...] = ()
+    #: ATT&CK coverage for :attr:`incidents`, index for index — which techniques
+    #: the behavioral corpus observed on each, and on how many member events
+    #: (``pipeline/coverage.py``). Empty unless the caller supplied both the
+    #: rules and the pinned corpus: there is no path that stamps a technique
+    #: without validating it against the pin.
+    coverage: tuple[IncidentCoverage, ...] = ()
 
     @property
     def idle(self) -> bool:
@@ -160,6 +168,7 @@ def run_cycle(
     batch: int = DEFAULT_BATCH,
     lookback: float = DEFAULT_LOOKBACK,
     behavioral_rules: BehavioralRules | None = None,
+    corpus: Corpus | None = None,
 ) -> CycleResult:
     """Read the next window after ``cursor``, correlate it with a trailing
     overlap, and report what to resume from.
@@ -211,6 +220,13 @@ def run_cycle(
     overlap. :attr:`CycleResult.context_limited` reports the one narrowing the
     reserve cannot prevent — a lookback window holding more events than the
     reserve itself.
+
+    ``behavioral_rules`` alone yields :attr:`CycleResult.detection_hits` for the
+    new events. Passing ``corpus`` as well stamps :attr:`CycleResult.coverage`
+    onto every assembled incident, after re-validating each technique the rules
+    reference against that corpus; a dead reference raises
+    :class:`pipeline.coverage.CoverageError` and the cycle reports nothing
+    rather than a technique the pinned release no longer has.
     """
     if batch < 1:
         raise ValueError(f"batch must be >= 1, got {batch}")
@@ -361,9 +377,16 @@ def run_cycle(
             for item in progress
             for rule in behavioral_rules.evaluate_event(item.event)[1]
         )
+    # Coverage reads the whole correlation window, not only the progress window:
+    # an incident's members include the lookback's context, and stamping from
+    # the new events alone would under-report every story that straddles a cycle.
+    coverage: tuple[IncidentCoverage, ...] = ()
+    if behavioral_rules is not None and corpus is not None:
+        coverage = stamp(incidents, window, behavioral_rules, corpus)
     return CycleResult(
         events_read=len(progress),
         detection_hits=detection_hits,
+        coverage=coverage,
         events_correlated=len(window),
         incidents=incidents,
         cursor=advanced,
