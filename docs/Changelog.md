@@ -5,6 +5,23 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Assembled incidents carry ATT&CK coverage (`pipeline/coverage.py`, P7).** Each incident
+  the detection cycle reports now lists the techniques a committed behavioral rule matched
+  on one of its member events, with the exact number of events, up to 32 of their ids, and
+  the rule names. Every technique the rule index references is re-validated against the
+  pinned corpus on every cycle; an unknown, revoked or deprecated reference, or an index
+  naming a different ATT&CK release than the corpus, raises `CoverageError` and the cycle
+  exits 1 with the cursor held. Coverage reads the whole correlation window, so an incident
+  keeps the technique an older member matched in an earlier cycle. Three empties are kept
+  apart: coverage unavailable, "not observable" (no member event carries a signal a rule
+  reads, which is every cloud, identity, email and network event today), and "no rule
+  matched N eligible event(s)". A match is detection evidence, not confirmation that the
+  technique was used. `Incident.score` is unchanged and `correlation/` still imports nothing
+  that names a technique. `run_pipeline.py --json` gains `incidents[].attack`; the text
+  report gains one line per incident; the dashboard SOC table gains an ATT&CK column and
+  shows incidents without techniques if the index or corpus fails validation. The
+  event→technique ruleset under `agents/mapping/` is not consulted, because it keys on the
+  keyword classifier's label and message text.
 - **Evidence statements for the prompt-injection screen (`PEP-PROMPT-INJECTION`).** The
   telemetry engine now counts `agents/policies/injection_screen.py`'s decisions: one per
   screened segment, reported as *withheld from the model* or *allowed*, with report-only
