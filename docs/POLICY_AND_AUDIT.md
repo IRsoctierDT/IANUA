@@ -34,8 +34,11 @@ intended action ─▶ PolicyEngine.evaluate()
 ```
 
 - **`approval.py`** — `classify_action()` maps a description to an `ActionClass`
-  (read_only · containment · destructive · external_network · deployment · dependency ·
-  secret_handling · boundary_crossing · unknown). `PolicyEngine.evaluate()` applies
+  (read_only · collection · model_inference · containment · destructive ·
+  external_network · deployment · dependency · secret_handling · boundary_crossing ·
+  unknown). `collection` and `model_inference` are never produced by classification:
+  the only route to each is the gate that declares it (`collect/` and
+  `agents/tools/llm.py`). `PolicyEngine.evaluate()` applies
   the policy: read-only → allow; `containment` (defensive payload containment:
   quarantine, process stop, host isolation, indicator block, account disable) → allow,
   audited, reversible-by-design (sole exception: the SIGKILL variant
@@ -87,6 +90,53 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
   `AuditLogger` records every decision, including blocked attempts. Read-only tools
   run as before; apart from the auto-allowed read-only and defensive containment
   classes, a tool needs an operator allow-list entry to run.
+
+- ✅ **Text-generation model calls (`agents/tools/llm.py`)** — every request either
+  generator makes passes through one function, `_send_gated`, which checks the
+  destination, asks the engine (`action_class="model_inference"`, label
+  `llm:generate`), writes an audit record (`action="model:llm:generate"`), and only
+  then sends. See *Model inference* below.
+
+## Model inference (`model_inference`)
+
+| | |
+|---|---|
+| **Purpose** | Put a policy decision and an audit record behind every call to a text-generation model |
+| **Risk level** | Low — the class ships as `allow`; the gate adds a refusal path and a record, not a new capability |
+| **Skill level required** | Operator: edit one line of the policy bundle to stop model calls |
+| **Deployment complexity** | Low — callers pass a `ModelContext`; no new dependency |
+
+- **Shipped answer: `allow`.** Like `collection`, this makes the class a **kill switch
+  plus an audit trail**, not a restriction (owner decision, 2026-12-06). What restricts a
+  model call is its destination.
+- **To stop every model call:** add `"llm:generate"` to the bundle's `deny` list, or set
+  `"model_inference": "require_approval"` (or `"deny"`) under `policy`. The report's AI
+  narrative then says the call was withheld, and the rest of the report is unchanged.
+- **Destination.** `OLLAMA_HOST` / `LLAMACPP_HOST` must be an http(s) URL naming an **IP
+  literal**. `127.0.0.1` and `::1` are allowed; any other address must also be declared in
+  `agents/policies/egress.json`, which ships empty. A hostname, `localhost` included, is
+  refused: use `http://127.0.0.1:11434`.
+- **Context is required.** A generator is built with a frozen `ModelContext` (policy
+  engine, `AuditLogger`, `Principal`). There is no `audit=None` form, unlike
+  `guarded.enforce`. With no context, a decision other than `allow`, or a record that
+  cannot be written, **nothing is sent**.
+- **What a record holds.** `actor` is the principal; `reason` is
+  `backend=<ollama|llamacpp>; model=<name>; dest=<ip:port or ?>; endpoint=<path>;
+  gate=<policy|destination>`, parsed strictly by `agents.tools.llm.parse_reason`. It never
+  holds the prompt, the response, a digest of either, or their lengths. A refused
+  destination is recorded as `deny` with `gate=destination`.
+- **Callers.** `cli/run_incident.py` and `cli/batch_run_incidents.py` take `--caller`,
+  `--audit` (default `data/agents/audit.log`) and `--policy`; the KB-answer scripts take
+  `--caller` and `--policy` and reuse `--audit`; the dashboard records the signed-in
+  identity. A caller is explicit or absent, never read from the environment.
+
+| Residual | Detail |
+|---|---|
+| No report-only mode | A re-gated class blocks at once; there is no staged rollout flag |
+| A record is a decision, not delivery | It is written before the request, so it does not show that the server answered |
+| The embedder is not gated | `rag/embeddings.py` still uses its own host allow-list (which includes `localhost`) and records nothing; a later phase |
+| An injected `transport` is trusted | It is the test seam; the gate decides and records, then calls whatever it was given |
+| `data/agents/audit.log` is not in the backup set | `scripts/run_backup.py` names its chains explicitly and this one is new |
 
 ## Future Enhancements
 

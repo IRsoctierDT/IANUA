@@ -87,10 +87,19 @@ Each record is written by `AuditLogger.record`, with these fields:
 injection, which arrives in the user's own input, from indirect injection, which arrives
 through a resource the system reads. That is a property of where the text came from, not
 of the text itself. The detector cannot tell the two apart, but the code that assembled
-the prompt can. Both shipped call sites are indirect. No shipped surface takes model
-input from a less-trusted user: the dashboard does not send text to a model, and the KB
-scripts' operator is the root of trust (DESIGN.md boundary 1). So `.direct` exists in the
-closed set and no shipped code emits it yet.
+the prompt can. Both shipped call sites are indirect, and `.direct` exists in the closed
+set while no shipped code emits it yet.
+
+**Corrected 2026-12-06.** This paragraph used to say that no shipped surface takes model
+input from a less-trusted user because "the dashboard does not send text to a model".
+That was wrong. The dashboard's SOC and batch tabs call `OrchestratorAgent.process_log`
+and `process_sequence` on a log the signed-in user pasted or uploaded, and with a model
+configured the narrative's facts line, built from that log's indicators, is sent to it.
+The facts line is screened on that path as it is on every other, and is recorded as
+*indirect*, because the model reads values extracted from a log and not the user's own
+words. Whether text a dashboard user typed should be labelled *direct* is an open
+question for the owner; nothing here changes the label. The KB scripts' operator is the
+root of trust (DESIGN.md boundary 1).
 
 **`source=?`** means a source was supplied but cannot be recorded safely. It might hold the
 audit delimiter, a `..` segment, a bidi control or be over 200 characters. It is marked
@@ -169,7 +178,11 @@ engine version exists. Bump it with every such change.
 - **A record is a decision, not proof of delivery.** If a later write fails, earlier
   records in the same call stay in the append-only chain, and nothing is sent.
 - **`audit=None` enforces silently.** The API allows it, for parity with `guarded.enforce`.
-  Both shipped call sites pass a chain; a new caller should too.
+  The KB scripts always pass a chain. The narrative path records to the chain of the
+  model context its orchestrator was built with, which `cli/` and `dashboard/app.py` now
+  supply; before 2026-12-06 those two ran the screen with no chain, and this line said
+  otherwise. An orchestrator built with neither a `screen_audit` nor a `model_context`
+  still screens silently, and a new caller should pass one.
 - **Report mode weakens the control.** Use `--screen-report-only` (scripts) or
   `screen_report_only=True` (`generate_report`) only during a deliberate staged rollout. The
   marker makes such decisions countable separately.
@@ -185,8 +198,11 @@ python scripts/audit_verify.py --log data/rag/screen_audit.log
 ```
 
 - **Default chain** for the KB scripts is `data/rag/screen_audit.log` (gitignored lab
-  data). `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain.
-  Without one, the narrative is still screened but nothing is recorded.
+  data), which now also holds the model gate's `model:llm:generate` records for the same
+  run. `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain, and
+  `OrchestratorAgent(model_context=...)` uses the context's chain for both the screen and
+  the model gate. `cli/` and the dashboard default to `data/agents/audit.log`. With
+  neither, the narrative is still screened but nothing is recorded, and no model is called.
 - **Sign the chain** with `AUDIT_ED25519_PRIVATE_KEY` (see `.env.example`) if its records
   will be handed to an assessor. An unsigned chain is recomputable by anyone who can write
   it.

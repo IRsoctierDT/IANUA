@@ -4,11 +4,15 @@
 """One-off: citation-aware answer from the chunked KB with a local Ollama model.
 
 Generation goes through ``agents.tools.llm.OllamaGenerator``: the host comes
-from ``OLLAMA_HOST`` (loopback by default), is checked against the egress
-allow-list before any request, has a bounded timeout and fails closed -- no
-hard-coded host literal and no third-party HTTP client. Retrieved passages are
-untrusted content (DESIGN.md section 5, boundary 3); they reach the prompt and
-the printed answer only, never a tool call.
+from ``OLLAMA_HOST`` (loopback by default) and must be an IP literal, has a
+bounded timeout and fails closed -- no hard-coded host literal and no
+third-party HTTP client. Every model call is decided by the policy bundle at
+``--policy`` (class ``model_inference``, label ``llm:generate``) and recorded to
+the audit chain at ``--audit`` before it is sent; if either cannot happen,
+nothing is sent. ``--caller`` names who the run is for; it is explicit or
+absent, never read from the environment. Retrieved passages are untrusted
+content (DESIGN.md section 5, boundary 3); they reach the prompt and the
+printed answer only, never a tool call.
 
 Before the prompt is built, every retrieved passage crosses the prompt-injection
 screen (``agents/policies/injection_screen.py``) as *indirect* input. A flagged
@@ -26,16 +30,17 @@ from urllib import request as _rq
 from sentence_transformers import SentenceTransformer
 
 from agents.policies.audit import AuditLogger, signer_from_env
+from agents.policies.bundle import DEFAULT_BUNDLE_PATH, load_bundle
 from agents.policies.injection_screen import Segment, screen
 from agents.policies.principal import Principal
-from agents.tools.llm import OllamaGenerator
+from agents.tools.llm import ModelContext, OllamaGenerator
 from agents.tools.validation import ValidationError
 from rag.qdrant import make_client
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Gitignored lab data (AGENTS.md section 4). Override with --audit.
 DEFAULT_SCREEN_AUDIT = REPO_ROOT / "data" / "rag" / "screen_audit.log"
-SCREEN_ACTOR = Principal("kb-answer")
+COMPONENT = "kb-answer"
 WITHHELD = "[passage withheld by the prompt-injection screen]"
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
@@ -43,7 +48,18 @@ parser.add_argument(
     "--audit",
     type=Path,
     default=DEFAULT_SCREEN_AUDIT,
-    help="audit chain for the prompt-injection screen's decisions",
+    help="audit chain for the prompt-injection screen's and the model gate's decisions",
+)
+parser.add_argument(
+    "--policy",
+    type=Path,
+    default=DEFAULT_BUNDLE_PATH,
+    help="policy bundle that decides the model call (class model_inference)",
+)
+parser.add_argument(
+    "--caller",
+    default=None,
+    help="who this run is for, recorded in the audit chain (explicit or absent)",
 )
 parser.add_argument(
     "--screen-report-only",
@@ -63,13 +79,17 @@ for _h in (_rq.HTTPHandler, _rq.HTTPSHandler, _rq.HTTPErrorProcessor, _rq.HTTPDe
     _opener.add_handler(_h())
 _rq.install_opener(_opener)  # the default dialled http(s)_proxy and followed a 3xx (measured)
 try:
-    generator = OllamaGenerator(model=MODEL, timeout=TIMEOUT_SECONDS)
-except ValidationError as exc:  # host outside the allow-list, bad scheme
+    actor = Principal(COMPONENT, args.caller)
+    screen_audit = AuditLogger(args.audit, signer=signer_from_env())
+    model_context = ModelContext(
+        engine=load_bundle(args.policy), audit=screen_audit, principal=actor
+    )
+except ValueError as exc:  # bad --caller, signing-key configuration or policy bundle
     sys.exit(f"error: {exc}")
 
 try:
-    screen_audit = AuditLogger(args.audit, signer=signer_from_env())
-except ValueError as exc:  # unusable signing-key configuration
+    generator = OllamaGenerator(context=model_context, model=MODEL, timeout=TIMEOUT_SECONDS)
+except ValidationError as exc:  # host is not an IP literal, or not loopback / declared
     sys.exit(f"error: {exc}")
 
 question = input("Ask chunked cybersecurity KB: ")
@@ -100,7 +120,7 @@ if passages:
         verdict = screen(
             segments,
             channel="indirect",
-            actor=SCREEN_ACTOR,
+            actor=actor,
             audit=screen_audit,
             report_only=args.screen_report_only,
         )
@@ -160,7 +180,7 @@ Context:
 
 try:
     answer = generator.generate(prompt)
-except ValidationError as exc:  # unreachable model, empty response
+except ValidationError as exc:  # gate refusal, unreachable model, empty response
     sys.exit(f"error: {exc}")
 
 print("\n===== CITATION-AWARE ANSWER =====\n")

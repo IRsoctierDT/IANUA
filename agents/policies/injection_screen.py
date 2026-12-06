@@ -86,8 +86,8 @@ Channel = Literal["direct", "indirect"]
 #: The closed set of channels. A label outside it cannot be recorded.
 CHANNELS: Final[tuple[Channel, ...]] = ("direct", "indirect")
 #: Every action this module records starts with this. Other writers use ``tool:``,
-#: ``containment:`` and ``sandbox:``; the prefixes are disjoint so one record can
-#: never match two evidence-map rules.
+#: ``containment:``, ``sandbox:`` and ``model:``; the prefixes are disjoint so one
+#: record can never match two evidence-map rules.
 ACTION_PREFIX: Final = "screen:prompt_injection."
 #: The risk class of the screened capability (see the module docstring).
 ACTION_CLASS: Final = "read_only"
@@ -402,7 +402,13 @@ def screen(
     the screen's decision, not delivery.
 
     ``audit`` may be ``None`` for parity with ``guarded.enforce``. The screen still
-    enforces, but then no evidence exists that it ran. Both shipped call sites pass one.
+    enforces, but then no evidence exists that it ran. The two KB-answer scripts always
+    pass one. The narrative path passes whatever the orchestrator was built with: the
+    shipped entry points (``cli/``, ``dashboard/app.py``) build it with a model
+    context, whose chain it then uses, but an orchestrator built with neither a
+    ``screen_audit`` nor a context still screens without recording. An earlier version
+    of this line said both shipped call sites pass one, when the dashboard and the CLI
+    passed none.
     """
     if channel not in CHANNELS:
         raise ScreenError(f"channel must be one of {CHANNELS}, got {channel!r}")

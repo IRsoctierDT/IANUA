@@ -24,7 +24,7 @@ from agents.policies.audit import AuditLogger
 from agents.policies.injection_screen import screen
 from agents.policies.principal import Principal
 from agents.soc_analyst_agent import SocAnalystAgent
-from agents.tools.llm import Generator
+from agents.tools.llm import Generator, ModelGateError
 from agents.tools.validation import ValidationError
 
 #: Who the prompt-injection screen records as the actor for the narrative path.
@@ -120,6 +120,9 @@ def _build_narrative(
 
     Opt-in and fail-soft: with no generator the deterministic report is unchanged;
     if the local model errors, the section records that rather than failing the report.
+    A shipped generator decides and records every call under its own
+    :class:`~agents.tools.llm.ModelContext`; if that gate refuses, or cannot write its
+    record, the section says the call was withheld and nothing is sent.
 
     The facts line carries log-derived indicators, which is *indirect* model input in
     NIST AI 100-2e2025's sense: it arrives through a resource the system reads, not
@@ -174,6 +177,18 @@ def _build_narrative(
         if callable(generate_json):
             return _render_structured(generate_json(facts, system=_NARRATIVE_SYSTEM))
         return _md_line(generator.generate(facts, system=_NARRATIVE_SYSTEM))
+    except ModelGateError:
+        # The model gate (agents/tools/llm.py) refused, or could not record: a
+        # policy decision other than allow, a destination that is not loopback or a
+        # declared lab host, or an audit chain it could not write. Checked before
+        # the offline branch below, because an unwritable chain also has an OSError
+        # cause and is not a model being offline. The detail (a destination, a
+        # policy reason) is in the audit chain and stays out of a client deliverable.
+        return (
+            "_AI narrative withheld: the model-inference gate did not allow the call, "
+            "so nothing was sent to the model. All findings above are deterministic "
+            "and unaffected._"
+        )
     except ValidationError as exc:
         # Analyst-facing taxonomy: a transport failure (model simply not
         # running — the generator chains URLError/TimeoutError/OSError as the

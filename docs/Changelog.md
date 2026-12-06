@@ -5,6 +5,29 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A policy decision and an audit record behind every call to a text-generation model
+  (`model_inference`).** Until now no path to a model had either: `cli/` and the dashboard
+  reached `agents/tools/llm.py`'s `urllib` egress with no policy engine and no audit
+  logger. Every request a generator makes now passes through one function inside the
+  transport, which checks the destination, asks the policy engine, writes an audit record
+  and only then sends. With no policy context, a decision other than `allow`, or a record
+  that cannot be written, nothing is sent. The new action class `model_inference` ships
+  as `allow`, so it is a kill switch and an audit trail, not a restriction: add
+  `"llm:generate"` to the policy bundle's `deny` list to stop every model call. The
+  record (`action="model:llm:generate"`) names the caller, backend, model, destination
+  and endpoint, and never the prompt or the response. `compliance/evidence_map.json` gains
+  `PEP-MODEL-GATE`, which counts these decisions as allowed, blocked or held.
+  **Behaviour changes:** a model host must be an IP literal, so
+  `OLLAMA_HOST=http://localhost:11434` no longer works and must become
+  `http://127.0.0.1:11434`; a non-loopback model host must also be declared in
+  `agents/policies/egress.json`; generators and `resolve_generator` require a
+  `ModelContext`, and the `allowed_hosts` field is removed; `OrchestratorAgent()` with no
+  `model_context` produces no AI narrative; `cli/run_incident.py`,
+  `cli/batch_run_incidents.py` and the two KB-answer scripts take `--caller` and
+  `--policy`, and the CLIs take `--audit` (default `data/agents/audit.log`). The
+  dashboard, CLI and orchestrator paths also now record the prompt-injection screen's
+  decision, which they ran without recording. Not covered yet: the embedder
+  (`rag/embeddings.py`). See `docs/POLICY_AND_AUDIT.md`, *Model inference*.
 - **Evidence statements for the prompt-injection screen (`PEP-PROMPT-INJECTION`).** The
   telemetry engine now counts `agents/policies/injection_screen.py`'s decisions: one per
   screened segment, reported as *withheld from the model* or *allowed*, with report-only

@@ -99,11 +99,12 @@ BANDIT_SCOPE = {
 #: ``test_every_python_directory_is_accounted_for`` then fails for a directory
 #: nobody decided about — which is how ``cli/`` came to be in no gate at all.
 UNGATED = {
-    # Pre-charter entry points to the orchestrator: untyped (``def main():``),
-    # and the path that reaches agents/tools/llm.py's urlopen with only three
-    # enforce() sites behind it. Bringing it under the gates means annotating
-    # it and gating that egress, which is its own stage in
-    # docs/PRODUCTION_SOC_PLAN.md — not a silent omission.
+    # Pre-charter entry points to the orchestrator: untyped (``def main():``).
+    # The egress they reach is gated now (agents/tools/llm.py decides and
+    # records every model call, and both modules supply the context), so what
+    # is left is annotating them and bringing them into the lint, type and
+    # coverage scopes. That is the later phase docs/PRODUCTION_SOC_PLAN.md
+    # names — still a recorded decision, not a silent omission.
     "cli",
     # The test suite is type-checked (it is in MYPY_SCOPE) but is not a
     # shipped package, so it is not in PACKAGES or the coverage source.

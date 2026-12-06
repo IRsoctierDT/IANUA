@@ -911,6 +911,43 @@ network* gate (§5.1) for that provider. The dashboard's access rule lives in on
 that test. The agent never writes `.streamlit/secrets.toml`: the client secret and the
 cookie secret are the *Secret / credential handling* row, and the human performs it.
 
+**Model inference — a gated, audited class (2026-12-06).** Until this amendment no path
+to a text-generation model had a policy decision or a principal on the call, and
+`guarded.enforce`'s docstring said otherwise. The owner decided four things, and they are
+the whole of what is licensed:
+
+- **The gate is inside the transport.** Every request a generator in
+  `agents/tools/llm.py` makes passes through one function, `_send_gated`: destination,
+  decide, record, send. A call with no policy context, a decision other than `allow`, or
+  an audit record that cannot be written **sends nothing**. Unlike `guarded.enforce`
+  there is no `audit=None` form. `tests/security/test_model_gate.py` asserts that no
+  shipped module (`cli/` included) builds a generator without a context and that
+  `llm.py` touches its transport nowhere else, each rule driven against planted source.
+- **A class of its own, `model_inference`, which ships `allow`.** That makes it a kill
+  switch plus an audit trail, the shape `collection` has, and not a restriction: an
+  operator stops every model call with one deny-list label, `llm:generate`. An agent
+  must not read "gated" as "approved per call".
+- **The destination is an IP literal.** `127.0.0.1` and `::1` are a fixed set no caller
+  can widen; any other address must also be declared in `agents/policies/egress.json`,
+  which ships empty. A hostname is refused for the reason the lab-host definition above
+  gives, and that includes `localhost`, which the previous allow-list accepted.
+- **The record holds the principal, backend, model name, destination and endpoint —
+  never the prompt, the response, a digest of either, or their lengths.** The prompt is
+  built from telemetry; a digest of a low-entropy prompt is a dictionary oracle.
+
+**Residuals, stated rather than implied.** The embedder (`rag/embeddings.py`) is not
+behind this gate yet and still accepts `localhost`; it joins in a later phase. The gate
+has no report-only mode. A record is written before the request, so it shows a call was
+decided, not that the server answered. The principal is what the caller claimed
+(`agents/policies/principal.py`), not a verified identity. An injected `transport` is the
+test seam and is trusted to go where the gate tells it. A non-loopback model host is
+permitted by the class's standing `allow` plus an `egress.json` entry. That is weaker
+than stage 7's rule for other egress, where the action half is a named grant in the
+bundle's `allow` list: here the action half is the class default. Declaring such a host
+sends prompts built from telemetry off the node, so adding one is the owner's decision
+under the §5.1 external-network gate and never an agent's.
+`cli/` supplies the context but stays outside the lint, type and coverage gates.
+
 ### 5.1 Approval Gates (human-in-the-loop)
 
 An agent must **pause and obtain explicit human approval** before any action that is

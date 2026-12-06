@@ -155,6 +155,7 @@ def test_a_statement_lists_only_the_outcomes_its_rule_declares(tmp_path: Path) -
     assert declared == {
         "PEP-TOOL-GATE": ["blocked", "held", "allowed"],
         "PEP-EXEC-APPROVAL": ["blocked", "allowed"],
+        "PEP-MODEL-GATE": ["blocked", "held", "allowed"],
         "PEP-PROMPT-INJECTION": ["withheld", "allowed"],
     }
     assert "1 enforced decision: 0 blocked, 0 held for human approval, 1 allowed." in (

@@ -500,35 +500,61 @@ an outage on the operator's own infrastructure.
 
 ## Found during Stage 3, not yet addressed
 
-The Stage 3 survey established that **the repository's actual shipped call path is
-ungated and unaudited**: `cli/run_incident.py` → `agents/orchestrator_agent.py` →
-the ten `agents/*_agent.py` modules → `agents/tools/llm.py`, which performs real
-`urllib` egress (`llm.py:68`) and imports no policy engine, no `enforce`, and no
-`AuditLogger`. Only three `enforce()` call sites exist outside tests
-(`containment.py:161`, `guarded.py:90`, `mcp/server.py:103`), and `guarded.enforce`'s
-own docstring describing itself as the shared chokepoint is true only of the
-containment toolkit and the MCP registry.
+**Status, 2026-12-06: the model path is gated; `cli/` is still outside the quality
+gates.** What follows is the original finding, what closed it, and what remains.
 
-Stage 3 deliberately did not change this. Adding identity to a path with no gate
-would put a principal in a log line without putting a decision behind it — the
-appearance of control rather than control. Closing it is **enforcement** work:
-deciding the action class for local-LLM egress, choosing whether a loopback call is
-gated at all, and threading the policy engine into the agent pipeline. That belongs
-in its own stage with its own review, and is not a prerequisite for Stages 4–9.
+**The finding.** The Stage 3 survey established that the repository's actual shipped call
+path was ungated and unaudited: `cli/run_incident.py` → `agents/orchestrator_agent.py` →
+the `agents/*_agent.py` modules → `agents/tools/llm.py`, which performed real `urllib`
+egress and imported no policy engine, no `enforce`, and no `AuditLogger`. This section
+used to count "only three `enforce()` call sites outside tests" and cite them by line
+number. Both the count and the numbers went stale. Recounted on 2026-12-06,
+`guarded.enforce` is called from **nine** places outside tests:
+`agents/tools/containment.py`, `agents/tools/guarded.py` (`GuardedCapability`),
+`agents/tools/pfsense_live.py`, `mcp/server.py`, and the five scheduled or operator CLIs
+`scripts/run_backup.py`, `scripts/run_collector.py`, `scripts/run_pipeline.py`,
+`scripts/run_retention.py` and `scripts/report_sli.py`. None of the nine was, or is, on a
+path to a model, so the finding held however they were counted.
 
-Also outside every gate: `cli/` is in no scope — not `packages.find.include`, not
-mypy, not coverage, not bandit — and `tests/unit/test_gate_scope_parity.py` asserted
-the canonical set against each config surface but never asserted that every top-level
-directory containing `.py` is *in* that set. So `cli/` was ungated by omission rather
-than by decision.
+Stage 3 deliberately did not change this. Adding identity to a path with no gate would
+put a principal in a log line without putting a decision behind it — the appearance of
+control rather than control.
 
-**Half-closed in Stage 4.** The parity test now asserts that every top-level
-directory holding Python is either in a gate scope or in a named `UNGATED` set with
-its reason, so a new package cannot repeat this silently — that was the mechanism
-by which `pipeline/` could have been forgotten the same way. `cli/` is listed there
-pointing at the enforcement stage above. The omission is now a recorded decision;
-the two modules are still untyped (`def main():`) and still reach `llm.py`'s egress
-with no gate behind it, which is the part that stays open.
+**What closed it (owner decisions, 2026-12-06; DESIGN.md §11).**
+
+- The gate is **inside the transport**, not in each caller. Every request either
+  generator makes goes through `agents/tools/llm.py::_send_gated`: destination, policy
+  decision, audit record, then the send. A call with no policy context, or whose record
+  cannot be written, sends nothing.
+- Model calls have their own action class, **`model_inference`**, whose shipped answer is
+  `allow`. So a loopback call *is* gated, as a kill switch (deny-list the label
+  `llm:generate`) plus an audit trail, the shape `collection` has.
+- The destination is an **IP literal**: `127.0.0.1` or `::1`, or an address declared in
+  `agents/policies/egress.json`. `localhost` is no longer accepted.
+- The context is threaded through `resolve_generator`, `OrchestratorAgent`, the two
+  KB-answer scripts, `dashboard/app.py` and both `cli/` modules, each with an explicit
+  principal. The orchestrator, dashboard and CLI paths also now record the
+  prompt-injection screen's decision, which they previously ran without recording.
+- `tests/security/test_model_gate.py` holds it: with no context, a denied policy or an
+  unwritable chain a stub transport receives zero requests, and two whole-tree guards
+  (which walk `cli/`) fail a generator built without a context or a transport call
+  outside the gate.
+
+**What remains open.**
+
+- **The embedder.** `rag/embeddings.py` calls a local model server with its own host
+  allow-list, no policy decision and no record. It joins this gate in a later phase
+  (owner decision 4).
+- **`cli/` is still in no quality gate** — not `packages.find.include`, not mypy, not
+  coverage, not bandit. `tests/unit/test_gate_scope_parity.py` asserted the canonical
+  set against each config surface but never asserted that every top-level directory
+  containing `.py` is *in* that set, so `cli/` was ungated by omission rather than by
+  decision. **Half-closed in Stage 4:** the parity test now asserts that every top-level
+  directory holding Python is either in a gate scope or in a named `UNGATED` set with its
+  reason, so a new package cannot repeat this silently. `cli/` is still listed there.
+  Its two modules now supply a model context, a `--caller` and an audit chain, and are
+  exercised end to end by the model-gate tests, but they are still untyped
+  (`def main():`) and unlinted by the gates. Bringing them into scope is a later phase.
 
 ## Risks
 
