@@ -505,8 +505,12 @@ gates.** What follows is the original finding, what closed it, and what remains.
 
 **The finding.** The Stage 3 survey established that the repository's actual shipped call
 path was ungated and unaudited: `cli/run_incident.py` → `agents/orchestrator_agent.py` →
-the `agents/*_agent.py` modules → `agents/tools/llm.py`, which performed real `urllib`
+`agents/incident_report_agent.py` → `agents/tools/llm.py`, which performed real `urllib`
 egress and imported no policy engine, no `enforce`, and no `AuditLogger`. This section
+used to route that path through "the ten `agents/*_agent.py` modules". There are
+thirteen, and only two touch a generator: `orchestrator_agent.py` holds one and passes
+it on, and `incident_report_agent.py` is the only module that calls `generate` (for the
+report's AI narrative). The other eleven are deterministic and call no model. This section
 used to count "only three `enforce()` call sites outside tests" and cite them by line
 number. Both the count and the numbers went stale. Recounted on 2026-12-06,
 `guarded.enforce` is called from **nine** places outside tests:
