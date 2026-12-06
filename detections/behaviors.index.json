@@ -158,7 +158,7 @@
         "sysmon-lineage"
       ],
       "techniques": [
-        "T1059.001",
+        "T1059",
         "T1204.002"
       ],
       "title": "Office Application Spawns a Command Shell",

@@ -253,6 +253,14 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **`office_app_spawns_shell` no longer labels every match as PowerShell.** The rule
+  matches an Office parent spawning `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wscript.exe`
+  or `mshta.exe`, but was tagged `T1059.001`, so a Word-spawns-`cmd.exe` event carried the
+  PowerShell sub-technique. It is now tagged with the parent `T1059` (Command and Scripting
+  Interpreter), which holds for every child the rule selects; `T1204.002` is unchanged.
+  `detections/behaviors.index.json` is regenerated, and a unit test fails an interpreter
+  sub-technique tag on a rule whose `image` selection reaches beyond that interpreter.
+  Lookups by exact technique id now find this rule under `T1059`, not `T1059.001`.
 - **The Pages deploy failed on a race it could not recover from, and re-running it could
   not succeed.** `pages.yml` uploads and deploys in one approval-gated job, so
   `actions/deploy-pages` read the run's artifact list a fraction of a second after the
