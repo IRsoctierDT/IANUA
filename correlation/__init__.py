@@ -35,7 +35,7 @@ Two properties worth knowing before trusting the output:
 
 Scoring is arithmetic from named constants, and every incident carries the
 reasons for its number. ATT&CK stamping is deliberately not here — that is P7
-and belongs to the mapping engine.
+and lives in ``pipeline/coverage.py``.
 
 See ``correlation/README.md`` for the resolution rules and ``DESIGN.md`` §5
 boundary 11 for the trust argument.

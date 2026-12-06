@@ -48,6 +48,13 @@ See ``DESIGN.md`` §5 boundary 13 for the trust argument.
 
 from __future__ import annotations
 
+from pipeline.coverage import (
+    MAX_EVIDENCE_EVENTS,
+    CoverageError,
+    IncidentCoverage,
+    TechniqueEvidence,
+    stamp,
+)
 from pipeline.cursor import CURSOR_SUBDIR, CURSOR_VERSION, Cursor
 from pipeline.cursor import load as load_cursor
 from pipeline.cursor import resolve as cursor_path
@@ -66,14 +73,19 @@ __all__ = [
     "CURSOR_VERSION",
     "DEFAULT_BATCH",
     "DEFAULT_LOOKBACK",
+    "MAX_EVIDENCE_EVENTS",
+    "CoverageError",
     "Cursor",
     "CursorError",
     "CursorPathError",
     "CycleResult",
+    "IncidentCoverage",
     "PipelineError",
+    "TechniqueEvidence",
     "cursor_path",
     "load_cursor",
     "reference",
     "run_cycle",
     "save_cursor",
+    "stamp",
 ]
