@@ -218,8 +218,12 @@ class VerificationReport:
 # owner-only. 0o600 files / 0o700 directories apply at *creation*; permissions
 # of pre-existing files are deliberately left untouched (an operator may have
 # chosen a group-readable scheme — we never silently widen OR narrow it).
+# The one exception is the lock file, which is not evidence and whose mode
+# decides who can stall the writer: see :func:`_restrict_lock_to_owner`.
 _FILE_MODE = 0o600
 _DIR_MODE = 0o700
+#: The permission bits a chain lock may keep: the owner's, as found.
+_LOCK_OWNER_BITS = 0o700
 
 #: The pair that makes the regular-file guard below *reachable*, on every open
 #: this module performs and not only the lock's: the shape ``scripts/_locking.py``
@@ -266,6 +270,69 @@ def _open_regular_descriptor(path: Path, flags: int) -> int:
         os.close(descriptor)
         raise
     return descriptor
+
+
+def _restrict_lock_to_owner(descriptor: int, path: Path) -> None:
+    """Make the open chain lock usable by its owner alone, or refuse it.
+
+    ``flock`` keys on the open file description and not on the access mode, so
+    **whoever can open the lock file for reading can hold ``LOCK_EX`` on it**,
+    and the writer's acquire is blocking by design. Measured with two
+    unprivileged users, the chain's directory traversable (``0o755``) and the
+    lock at ``0o644``: the second user held ``LOCK_EX`` through an ``O_RDONLY``
+    open and the owner's ``record()`` was still blocked when the measurement
+    gave up, returning the instant the holder was killed. A gated action whose
+    record cannot be written does not run, so that is a denial of every action
+    gated on the chain, by a user with no write access to anything. With the
+    lock at the ``0o600`` this module creates it with, or the directory at
+    ``0o700``, the same open failed ``EACCES`` and the record took its usual
+    time.
+
+    Two refusals close it, both on the **descriptor** — ``fstat`` and
+    ``fchmod`` resolve no path, so what is checked and narrowed is the inode
+    then locked:
+
+    * **A lock this process does not own is refused**, ``EPERM``. Its owner
+      can widen it again whenever they like, so narrowing it would be a claim
+      the code cannot keep; and one planted before the chain's first record,
+      in a directory another user can write, is exactly that case. It applies
+      to root as well: whatever root creates beside another account's chain
+      (a signature or checkpoint sidecar, the segment after a rotation) is a
+      root-owned ``0o600`` file that account can no longer read, so the
+      refusal names a mistake rather than obstructing a working arrangement.
+    * **Group and other bits are removed**, the owner's bits left as found
+      (a ``0o400`` lock still opens ``O_RDONLY`` and is not widened).
+
+    This is the one place the module narrows a pre-existing mode, and the
+    posture stated beside :data:`_FILE_MODE` still holds for the chain, its
+    archives and its sidecars. The lock differs in kind: it holds no evidence,
+    so its mode is not a reading scheme an operator chose — it is only the
+    list of who may stall the writer. **The cost, named:** an operator who
+    widened the lock so that a second account could take the verifier's shared
+    lock has that undone by the next record, and that account's
+    ``verify_report`` then fails ``EACCES`` — as it already does against a
+    lock this module created.
+
+    **What this does not do.** It cannot evict a descriptor opened while the
+    lock was still wide: that holder keeps its open file description whatever
+    the mode becomes, and the acquire still waits on it (``lslocks`` names the
+    process). Called by the writer only — a reader must modify nothing, so
+    :meth:`AuditLogger._shared` neither narrows nor refuses.
+
+    Raises ``OSError`` (``PermissionError``), which every caller of
+    :meth:`AuditLogger.record` already handles as "the record was not written".
+    """
+    status = os.fstat(descriptor)
+    effective = os.geteuid()
+    if status.st_uid != effective:
+        raise PermissionError(
+            errno.EPERM,
+            f"audit lock {path} is owned by uid {status.st_uid}, not by this process "
+            f"(uid {effective}); refusing to wait on a lock its owner can hold",
+        )
+    mode = stat.S_IMODE(status.st_mode)
+    if mode & ~_LOCK_OWNER_BITS:
+        os.fchmod(descriptor, mode & _LOCK_OWNER_BITS)
 
 
 def _opener_owner_only(path: str, flags: int) -> int:
@@ -533,16 +600,29 @@ class AuditLogger:
         second ``open()`` of this path in the same process blocks forever. No
         method holding this may call another that takes it.
 
-        **A pre-existing lock file wider than 0o600 is not narrowed** — this
-        module's stated posture on pre-existing modes, above — and review
-        measured the cost: with the lock at ``0o644`` another local user holds
-        ``LOCK_EX`` through a read-only open and this blocks for as long as they
-        like. ``scripts/_locking.py`` narrows on every open; whether this module
-        should too is one decision with the directory mode (#65), not taken here.
+        **The lock is the owner's alone, and that is enforced before the
+        wait.** A pre-existing lock wider than ``0o600`` used to be left as
+        found, which let any local user who could open it hold ``LOCK_EX``
+        through a read-only descriptor and block this for as long as they
+        liked; :func:`_restrict_lock_to_owner` now removes its group and other
+        bits and refuses one this process does not own, as
+        ``scripts/_locking.py`` narrows on every open. The *directory's* mode
+        is still left as found: with the lock owner-only it no longer decides
+        who can take the lock, and narrowing it would change who can read the
+        evidence, which is the operator's scheme and not this module's.
+
+        **Still unbounded, and the bound was weighed.** A deadline would turn
+        a wait into a refused record, which is the right answer before a gated
+        action and the wrong one after it: several callers record what already
+        happened, and a verifier legitimately holding the shared lock over a
+        long chain would then cost that evidence instead of delaying it. What
+        can still hold this after the owner-only rule is this account, root,
+        and a descriptor opened while the lock was wide.
         """
         self._lock_path.parent.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
         descriptor = _open_regular_descriptor(self._lock_path, _LOCK_OPEN_FLAGS)
         try:
+            _restrict_lock_to_owner(descriptor, self._lock_path)
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             try:
                 yield

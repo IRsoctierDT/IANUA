@@ -253,6 +253,18 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **Another local user can no longer hold the audit chain's lock against its writer.**
+  `AuditLogger.record` waits on `audit.log.lock` without a deadline, and anyone who can open
+  that file for reading can lock it. The lock is created `0o600`, but an existing wider one
+  was left as found. Measured with two unprivileged users, the directory at `0o755` and the
+  lock at `0o644`: the second user held the lock and the owner's `record()` blocked until
+  that process was killed, so no action gated on that chain could run. The writer now removes
+  the lock's group and other permission bits and refuses, with a `PermissionError` naming
+  both uids, a lock it does not own. The chain, its archives and its sidecars keep whatever
+  modes they have, and so does the directory. If you widened a chain's lock so a second
+  account could verify the chain, the next record undoes that. Not closed: a process that
+  opened the lock while it was still wide keeps its hold until it exits (`lslocks` names
+  it), and the wait itself is still unbounded. See `DESIGN.md` §11, 2026-12-06.
 - **The Pages deploy failed on a race it could not recover from, and re-running it could
   not succeed.** `pages.yml` uploads and deploys in one approval-gated job, so
   `actions/deploy-pages` read the run's artifact list a fraction of a second after the
