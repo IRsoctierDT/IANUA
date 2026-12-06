@@ -147,3 +147,53 @@ def test_index_matches_the_yaml_corpus() -> None:
         for path in _BEHAVIORS.glob("*.yml")
     }
     assert names == on_disk
+
+
+#: Which process images each interpreter sub-technique of T1059 actually names.
+#: A rule's tags are stamped on every match, so a sub-technique tag is only
+#: accurate when every image the rule can match belongs to it.
+_T1059_SUB_IMAGES: dict[str, frozenset[str]] = {
+    "T1059.001": frozenset({"powershell.exe", "pwsh.exe"}),
+    "T1059.003": frozenset({"cmd.exe"}),
+}
+
+
+def _unsupported_interpreter_tags(index: dict) -> list[str]:
+    """Rules tagged with a T1059 sub-technique their image selection exceeds."""
+    problems: list[str] = []
+    for entry in index["behaviors"]:
+        images: set[str] = set()
+        for name, selection in entry["detection"].items():
+            if name == "condition" or not isinstance(selection, dict):
+                continue
+            value = selection.get("image", [])
+            images.update([value] if isinstance(value, str) else value)
+        for technique in entry["techniques"]:
+            allowed = _T1059_SUB_IMAGES.get(technique)
+            if allowed is not None and not (images and images <= allowed):
+                problems.append(f"{entry['name']}: {technique} does not cover {sorted(images)}")
+    return problems
+
+
+@pytest.mark.unit
+def test_interpreter_subtechnique_tags_match_the_images_selected() -> None:
+    # office_app_spawns_shell matched a cmd.exe child and stamped the incident
+    # T1059.001 (PowerShell). It selects five interpreters, so it carries the
+    # parent technique, which is accurate whichever child fired.
+    index = _bbi.build_index()
+    assert _unsupported_interpreter_tags(index) == []
+    office = next(e for e in index["behaviors"] if e["name"] == "office_app_spawns_shell")
+    assert office["techniques"] == ["T1059", "T1204.002"]
+
+
+@pytest.mark.unit
+def test_interpreter_tag_check_flags_the_original_mismatch(tmp_path: Path) -> None:
+    work = _workdir(tmp_path)
+    _mutate(
+        work,
+        "office_app_spawns_shell.yml",
+        lambda r: r.update(tags=["attack.execution", "attack.t1204.002", "attack.t1059.001"]),
+    )
+    problems = _unsupported_interpreter_tags(_bbi.build_index(work))
+    assert len(problems) == 1
+    assert problems[0].startswith("office_app_spawns_shell: T1059.001")

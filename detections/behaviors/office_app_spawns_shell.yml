@@ -12,13 +12,17 @@ description: >-
   from Sysmon Event ID 1 with both child and parent images.
 references:
   - https://attack.mitre.org/techniques/T1204/002/
-  - https://attack.mitre.org/techniques/T1059/001/
+  - https://attack.mitre.org/techniques/T1059/
 author: IANUA
 date: 2026-08-21
+# The parent T1059, not a sub-technique: selection_child matches five
+# interpreters (cmd, PowerShell, Windows Script Host, mshta), and a tag is
+# stamped on every match whichever child fired. Naming one sub-technique would
+# mislabel the others - T1059.001 (PowerShell) on a cmd.exe child, for example.
 tags:
   - attack.execution
   - attack.t1204.002
-  - attack.t1059.001
+  - attack.t1059
 logsource:
   product: windows
   category: process_creation

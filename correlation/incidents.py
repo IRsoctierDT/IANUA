@@ -32,9 +32,12 @@ The detection plan rejected learned confidence scoring as "non-reproducible,
 unreviewable in a diff, breaks hermetic CI"; that verdict applies here.
 
 **ATT&CK is deliberately absent.** Stamping techniques onto an incident is P7
-in ``docs/DETECTION_INTELLIGENCE_PLAN.md`` and belongs to the mapping engine,
-which already resolves against the pinned corpus. Doing it here would be a
-second, unreviewed mapping path.
+in ``docs/DETECTION_INTELLIGENCE_PLAN.md`` and lives in ``pipeline/coverage.py``,
+which joins incidents to the technique references the committed behavioral
+corpus already carries and re-validates them against the pinned release. Doing
+it here would be a second, unreviewed mapping path, and
+``tests/security/test_coverage_hardening.py`` asserts this package still imports
+nothing that could name a technique.
 
 No clock: the window is whatever the caller already selected from the store.
 No filesystem, no network, no subprocess.

@@ -74,7 +74,7 @@ typed surfaces; nothing in these packages reads a clock or opens a socket
 | P4 | `agents/mapping/`: data-driven engine, multi-technique output, digest gate | **DONE** — PR #155 |
 | P5 | `intel/`: behavioral library, synthetic seed, decay, corroboration, agent upgrade | **DONE** — this PR |
 | P6 | `detections/behaviors/`: behavioral TTP corpus, reference-gated index, matcher + report wiring | **DONE** — this PR |
-| P7 | `correlation/` wiring: scenario rules carry validated ATT&CK, incidents stamp coverage | Planned — **unblocked** (XDR-1 and XDR-2 have landed) |
+| P7 | Incidents stamp validated ATT&CK coverage (`pipeline/coverage.py`) | **DONE (behavioral corpus)** — techniques reach an incident only through a committed behavioral rule matching a member event, re-validated against the pin. The event→technique ruleset (`agents/mapping/`) is **not** wired: it keys on the keyword classifier's `event_type`, which a normalized event does not carry — see Future Enhancements |
 | P8 | `agents/response/`: plan-only containment; security tests prove no executor exists | **DONE** — this PR |
 | P9 | Dashboard: Detection Intelligence tab — corpus health, intel freshness, behavioral telemetry split, maintenance debt, plan-only response notice | **DONE** — this PR |
 | XDR-1 | `ingest/`: canonical `NormalizedEvent`, ten parsers across five domains, fail-closed source recognition, OCSF classification for structured events | **DONE** — this PR |
@@ -117,10 +117,13 @@ the corpus to that budget deliberately.
 
 ## Future Enhancements
 
-- P7 above: stamp validated ATT&CK coverage onto assembled incidents. XDR-2
-  has landed (`correlation/`: entity resolution and incident assembly), so
-  the remaining half of the XDR path is the mapping wiring, not the
-  correlation engine.
+- P7's remaining half: incident coverage today comes from the behavioral
+  corpus alone, which reads typed Sysmon and auditd fields. An incident made
+  only of cloud, identity, email or network events therefore reports "not
+  observable", not a technique. Closing that needs either behavioral rules for
+  those domains or a reviewed bridge from a `NormalizedEvent` to the mapping
+  engine's `event_type` vocabulary. The bridge is an owner decision, not a
+  wiring task: it would let message text select a technique on an incident.
 - Host-qualified principals in `correlation/` (`root@web-01`), which would
   recover the links the host-scoping rule conservatively drops; it needs
   host resolution to run first, so it is deferred rather than approximated.
