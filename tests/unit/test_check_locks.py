@@ -32,7 +32,7 @@ def _write(dirpath: Path, name: str, body: str) -> Path:
 def test_parses_and_normalises_names(tmp_path: Path) -> None:
     versions = uv_lock_versions(_write(tmp_path, "uv.lock", _UV_LOCK))
     # PEP 503: "Ruff" is normalised to "ruff".
-    assert versions == {"numpy": "2.5.0", "ruff": "0.15.18"}
+    assert versions == {"numpy": {"2.5.0": ()}, "ruff": {"0.15.18": ()}}
 
 
 @pytest.mark.unit

@@ -14,6 +14,27 @@ Two checks, both fail-closed:
 
 * **Versions** (:func:`drift`) — every pinned ``name==version`` in a derived lock
   matches the version ``uv.lock`` records for that package.
+
+  ``uv.lock`` may record one package at **several** versions: its universal
+  resolution forks, and each ``[[package]]`` entry then carries the
+  ``resolution-markers`` it applies to (``numpy`` is 2.4.6 below Python 3.12
+  and 2.5.0 from it). For such a package "the version ``uv.lock`` records" is
+  a question about an environment, so each lock declares the environments it
+  must be right for (:data:`LOCK_ENVIRONMENTS`) and, in every one of them, a
+  pin that applies there must be the version ``uv.lock`` resolves there. The
+  markers are evaluated by :func:`marker_holds`, a deliberately small
+  standard-library evaluator that **refuses** anything outside the grammar it
+  models rather than guessing.
+
+  Until this was written the checker kept one version per name — whichever
+  entry ``uv.lock`` listed last. ``numpy`` and ``scipy`` passed only because
+  the Linux/3.12 version happens to be listed last; when a ``cryptography``
+  bump forked ``cffi`` (2.1.0 below Python 3.15, 2.1.1 from it; measured on
+  #386) the correct 3.12 pin was reported as drift, regeneration failed on its
+  own output, and the Dependabot repair workflow could not commit. Accepting
+  *any* version ``uv.lock`` records for the name would have removed that
+  failure and weakened the check: a pin left at the wrong fork's version
+  would pass. Evaluating the markers does neither.
 * **Integrity** (:func:`integrity`) — every line is one of exactly three shapes
   (a comment or blank line, a ``name==version`` pin with an optional PEP 508
   marker, or an indented ``--hash=sha256:<64 hex>`` continuation); every pin
@@ -69,6 +90,7 @@ import codecs
 import re
 import sys
 import tomllib
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -111,6 +133,258 @@ _BOMS = (
 )
 
 
+# --- Environments and markers (forked packages only) ------------------------
+#: PEP 508 marker environment for the SBOM/SCA deployment target (Linux/3.12).
+#: ``scripts/refresh_locks.py`` compiles ``requirements.lock`` for exactly this
+#: environment and imports the constant from here, so the lock is generated and
+#: checked against one definition.
+TARGET_ENVIRONMENT: dict[str, str] = {
+    "python_version": "3.12",
+    "python_full_version": "3.12.4",
+    "sys_platform": "linux",
+    "os_name": "posix",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64",
+    "implementation_name": "cpython",
+    "platform_python_implementation": "CPython",
+}
+
+_PLATFORMS: tuple[tuple[str, str, str, str], ...] = (
+    # sys_platform, os_name, platform_system, platform_machine
+    ("linux", "posix", "Linux", "x86_64"),
+    ("darwin", "posix", "Darwin", "arm64"),
+    ("win32", "nt", "Windows", "AMD64"),
+    ("emscripten", "posix", "Emscripten", "wasm32"),
+)
+_IMPLEMENTATIONS: tuple[tuple[str, str], ...] = (("cpython", "CPython"), ("pypy", "PyPy"))
+#: Minor versions sampled for a universal lock: ``requires-python`` is
+#: ``>=3.11``, and 3.15 is the newest release ``uv.lock`` currently forks on.
+_PYTHON_MINORS: tuple[int, ...] = (11, 12, 13, 14, 15)
+
+#: The environments a universal export (``uv export``) is checked in. A sample,
+#: not a proof: a fork on a boundary outside this grid (a Python release past
+#: 3.15, another platform) is compared only on the points listed here.
+UNIVERSAL_ENVIRONMENTS: tuple[dict[str, str], ...] = tuple(
+    {
+        "python_version": f"3.{minor}",
+        "python_full_version": f"3.{minor}.0",
+        "sys_platform": sys_platform,
+        "os_name": os_name,
+        "platform_system": system,
+        "platform_machine": machine,
+        "implementation_name": implementation,
+        "platform_python_implementation": platform_implementation,
+    }
+    for minor in _PYTHON_MINORS
+    for sys_platform, os_name, system, machine in _PLATFORMS
+    for implementation, platform_implementation in _IMPLEMENTATIONS
+)
+
+#: The environments each derived lock must be right for, **declared by file
+#: name and never inferred** from the lock's contents. A lock not named here
+#: is checked exactly as before for single-version packages and is refused for
+#: a forked one, since there is no environment to answer the question in.
+LOCK_ENVIRONMENTS: dict[str, tuple[dict[str, str], ...]] = {
+    "requirements.lock": (TARGET_ENVIRONMENT,),
+    "requirements-dev.lock": UNIVERSAL_ENVIRONMENTS,
+}
+
+#: Marker variables compared as versions; every other variable is a string.
+_VERSION_VARIABLES = frozenset({"python_version", "python_full_version"})
+_MARKER_TOKEN = re.compile(
+    r"\s*(?:(?P<paren>[()])|(?P<op>==|!=|<=|>=|<|>)"
+    r"|'(?P<single>[^'\"]*)'|\"(?P<double>[^'\"]*)\"|(?P<word>[A-Za-z_][A-Za-z0-9_]*))"
+)
+_VERSION_LITERAL = re.compile(r"^\d+(?:\.\d+)*(?P<wildcard>\.\*)?$")
+#: Bounds on what is parsed at all. The longest marker in the shipped files is
+#: under 150 characters; these are ceilings, not expectations.
+_MAX_MARKER_LENGTH = 2000
+_MAX_MARKER_DEPTH = 16
+
+
+class MarkerError(ValueError):
+    """A marker lies outside the grammar :func:`marker_holds` evaluates."""
+
+
+def _version_tuple(text: str) -> tuple[tuple[int, ...], bool]:
+    """Return ``(release numbers, has a trailing .*)`` or raise :class:`MarkerError`."""
+    match = _VERSION_LITERAL.match(text)
+    if match is None:
+        raise MarkerError(f"not a plain release version: {text!r}")
+    wildcard = match.group("wildcard") is not None
+    digits = text.removesuffix(".*") if wildcard else text
+    return tuple(int(part) for part in digits.split(".")), wildcard
+
+
+def _compare_versions(left: str, op: str, right: str) -> bool:
+    """Compare an environment's version ``left`` with the literal ``right``."""
+    have, have_wildcard = _version_tuple(left)
+    want, wildcard = _version_tuple(right)
+    if have_wildcard:
+        raise MarkerError(f"an environment version cannot be a wildcard: {left!r}")
+    if wildcard:
+        if op not in ("==", "!="):
+            raise MarkerError(f"a wildcard version with {op!r}")
+        return (have[: len(want)] == want) is (op == "==")
+    width = max(len(have), len(want))
+    a = have + (0,) * (width - len(have))
+    b = want + (0,) * (width - len(want))
+    if op == "==":
+        return a == b
+    if op == "!=":
+        return a != b
+    if op == "<":
+        return a < b
+    if op == "<=":
+        return a <= b
+    if op == ">":
+        return a > b
+    if op == ">=":
+        return a >= b
+    raise MarkerError(f"operator {op!r} is not defined for versions")
+
+
+class _MarkerParser:
+    """Recursive-descent evaluator for one marker in one environment.
+
+    Grammar: ``expr := term ('or' term)*``, ``term := atom ('and' atom)*``,
+    ``atom := '(' expr ')' | operand op operand`` where an operand is a marker
+    variable or a quoted string and ``op`` is ``== != < <= > >= in`` or
+    ``not in``. Exactly one side of a version comparison is a version variable.
+    """
+
+    def __init__(self, marker: str, environment: Mapping[str, str]) -> None:
+        if len(marker) > _MAX_MARKER_LENGTH:
+            raise MarkerError("marker is longer than the evaluator accepts")
+        self._tokens = self._tokenise(marker)
+        self._index = 0
+        self._environment = environment
+
+    @staticmethod
+    def _tokenise(marker: str) -> list[tuple[str, str]]:
+        tokens: list[tuple[str, str]] = []
+        position = 0
+        text = marker.strip()
+        while position < len(text):
+            match = _MARKER_TOKEN.match(text, position)
+            if match is None or match.end() == position:
+                raise MarkerError(f"unexpected text in marker at offset {position}")
+            position = match.end()
+            for kind in ("paren", "op", "word"):
+                if match.group(kind) is not None:
+                    tokens.append((kind, match.group(kind)))
+                    break
+            else:
+                literal = match.group("single")
+                tokens.append(
+                    ("literal", literal if literal is not None else match.group("double"))
+                )
+        if not tokens:
+            raise MarkerError("empty marker")
+        return tokens
+
+    def _peek(self) -> tuple[str, str] | None:
+        return self._tokens[self._index] if self._index < len(self._tokens) else None
+
+    def _take(self) -> tuple[str, str]:
+        token = self._peek()
+        if token is None:
+            raise MarkerError("marker ends early")
+        self._index += 1
+        return token
+
+    def evaluate(self) -> bool:
+        """Return the marker's truth value, having consumed every token."""
+        result = self._expr(0)
+        if self._peek() is not None:
+            raise MarkerError(f"unexpected {self._peek()!r} after a complete marker")
+        return result
+
+    def _expr(self, depth: int) -> bool:
+        result = self._term(depth)
+        while self._peek() == ("word", "or"):
+            self._take()
+            # Evaluate both sides: an unsupported right-hand side must be
+            # refused even when the left-hand side already decides the value.
+            right = self._term(depth)
+            result = result or right
+        return result
+
+    def _term(self, depth: int) -> bool:
+        result = self._atom(depth)
+        while self._peek() == ("word", "and"):
+            self._take()
+            right = self._atom(depth)
+            result = result and right
+        return result
+
+    def _atom(self, depth: int) -> bool:
+        if self._peek() == ("paren", "("):
+            if depth >= _MAX_MARKER_DEPTH:
+                raise MarkerError("marker is nested deeper than the evaluator accepts")
+            self._take()
+            result = self._expr(depth + 1)
+            if self._take() != ("paren", ")"):
+                raise MarkerError("unbalanced parenthesis")
+            return result
+        left_is_version, left = self._operand()
+        op = self._operator()
+        right_is_version, right = self._operand()
+        if left_is_version and right_is_version:
+            raise MarkerError("a version variable compared with a version variable")
+        if left_is_version or right_is_version:
+            if op in ("in", "not in"):
+                raise MarkerError(f"{op!r} applied to a version variable")
+            if right_is_version:  # '3.12' <= python_version  ->  python_version >= '3.12'
+                flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+                return _compare_versions(right, flipped[op], left)
+            return _compare_versions(left, op, right)
+        if op == "==":
+            return left == right
+        if op == "!=":
+            return left != right
+        if op == "in":
+            return left in right
+        if op == "not in":
+            return left not in right
+        raise MarkerError(f"operator {op!r} is not defined for strings")
+
+    def _operand(self) -> tuple[bool, str]:
+        kind, value = self._take()
+        if kind == "literal":
+            return False, value
+        if kind == "word" and value in self._environment:
+            return value in _VERSION_VARIABLES, self._environment[value]
+        raise MarkerError(f"not a known marker variable or quoted string: {value!r}")
+
+    def _operator(self) -> str:
+        kind, value = self._take()
+        if kind == "op":
+            return value
+        if (kind, value) == ("word", "in"):
+            return "in"
+        if (kind, value) == ("word", "not") and self._peek() == ("word", "in"):
+            self._take()
+            return "not in"
+        raise MarkerError(f"not a comparison operator: {value!r}")
+
+
+def marker_holds(marker: str, environment: Mapping[str, str]) -> bool:
+    """Return whether the PEP 508 ``marker`` is true in ``environment``.
+
+    A strict subset of PEP 508, sufficient for what ``uv`` writes in
+    ``resolution-markers`` and on ``uv export`` pin lines: ``and``/``or``,
+    parentheses, ``== != < <= > >=`` on ``python_version`` and
+    ``python_full_version`` (plain release numbers, ``.*`` allowed with
+    ``==``/``!=``), and ``== != in`` / ``not in`` on the string variables in
+    ``environment``. Anything else — ``extra``, ``~=``, ``===``, a
+    pre-release, an unknown variable, an ordering comparison on a string —
+    raises :class:`MarkerError`. It never evaluates code and never guesses:
+    callers turn the error into a failed check.
+    """
+    return _MarkerParser(marker, environment).evaluate()
+
+
 def _normalise(name: str) -> str:
     """PEP 503 name normalisation, so ``Foo_Bar`` and ``foo-bar`` compare equal."""
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -125,9 +399,27 @@ def _uv_packages(uv_lock: Path) -> list[dict[str, object]]:
     return [pkg for pkg in packages if isinstance(pkg, dict)]
 
 
-def uv_lock_versions(uv_lock: Path) -> dict[str, str]:
-    """Return ``{normalised-name: version}`` for every package pinned in ``uv.lock``."""
-    return {_normalise(str(pkg["name"])): str(pkg["version"]) for pkg in _uv_packages(uv_lock)}
+def uv_lock_versions(uv_lock: Path) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Return ``{normalised-name: {version: resolution-markers}}`` from ``uv.lock``.
+
+    Most packages have one version and no markers. A package ``uv``'s universal
+    resolution forked has one entry per version, each carrying the
+    ``resolution-markers`` (alternatives; any one suffices) it applies to. An
+    empty tuple means "everywhere". Raises ``ValueError`` when
+    ``resolution-markers`` is not a list of strings.
+    """
+    versions: dict[str, dict[str, tuple[str, ...]]] = {}
+    for pkg in _uv_packages(uv_lock):
+        markers = pkg.get("resolution-markers", [])
+        if not isinstance(markers, list) or not all(isinstance(m, str) for m in markers):
+            raise ValueError(f"uv.lock: {pkg['name']}: resolution-markers is not a list of strings")
+        by_version = versions.setdefault(_normalise(str(pkg["name"])), {})
+        version = str(pkg["version"])
+        if version in by_version and not (by_version[version] and markers):
+            by_version[version] = ()  # one unconditional entry makes the version unconditional
+        else:
+            by_version[version] = (*by_version.get(version, ()), *markers)
+    return versions
 
 
 def uv_lock_hashes(uv_lock: Path) -> dict[tuple[str, str], frozenset[str]]:
@@ -185,24 +477,101 @@ def decoded(lockfile: Path) -> tuple[str | None, list[str]]:
     return text, []
 
 
-def drift(lockfile: Path, uv_versions: dict[str, str]) -> list[str]:
+def _environment_label(environment: Mapping[str, str]) -> str:
+    """A short human-readable name for ``environment`` in a drift message."""
+    return (
+        f"{environment.get('platform_python_implementation', '?')} "
+        f"{environment.get('python_version', '?')} on {environment.get('sys_platform', '?')}"
+    )
+
+
+def _forked_drift(
+    where: str,
+    name: str,
+    pins: list[tuple[str, str | None]],
+    by_version: Mapping[str, tuple[str, ...]],
+    environments: Sequence[Mapping[str, str]] | None,
+) -> list[str]:
+    """Return drift messages for one package ``uv.lock`` records at several versions.
+
+    In every declared environment: the pins whose marker holds there (a pin
+    with no marker holds everywhere) must number at most one, and that one must
+    be a version whose ``resolution-markers`` hold there too. A pin that
+    applies where ``uv.lock`` resolves no version of the package fails. One
+    message per offending pin, naming the first environment and how many more.
+    """
+    recorded = ", ".join(sorted(by_version))
+    if not environments:
+        return [
+            f"{where}: {name} is pinned at several versions in uv.lock ({recorded}) and "
+            f"no environment is declared for this lock (LOCK_ENVIRONMENTS)"
+        ]
+    problems: list[str] = []
+    wrong: dict[str, list[str]] = {}
+    clashes: list[str] = []
+    try:
+        for environment in environments:
+            expected = {
+                version
+                for version, markers in by_version.items()
+                if not markers or any(marker_holds(m, environment) for m in markers)
+            }
+            active = [
+                version
+                for version, marker in pins
+                if marker is None or marker_holds(marker, environment)
+            ]
+            label = _environment_label(environment)
+            if len(active) > 1:
+                clashes.append(label)
+            for version in active:
+                if version not in expected:
+                    has = ", ".join(sorted(expected)) or "no version"
+                    wrong.setdefault(version, []).append(f"{label} (uv.lock has {has})")
+    except MarkerError as exc:
+        return [f"{where}: {name}: a marker cannot be evaluated, so the pin is refused: {exc}"]
+    for version, places in wrong.items():
+        more = f" and {len(places) - 1} more environment(s)" if len(places) > 1 else ""
+        problems.append(f"{where}: {name}=={version} applies on {places[0]}{more}")
+    if clashes:
+        more = f" and {len(clashes) - 1} more environment(s)" if len(clashes) > 1 else ""
+        problems.append(f"{where}: {name} has more than one pin applying on {clashes[0]}{more}")
+    return problems
+
+
+def drift(
+    lockfile: Path,
+    uv_versions: Mapping[str, Mapping[str, tuple[str, ...]]],
+    environments: Sequence[Mapping[str, str]] | None = None,
+) -> list[str]:
     """Return human-readable drift messages for ``lockfile`` vs ``uv.lock``.
 
     A line drifts when its pinned version differs from ``uv.lock``'s, or when the
-    package is absent from ``uv.lock`` entirely. An empty list means consistent.
+    package is absent from ``uv.lock`` entirely. For a package ``uv.lock``
+    records at several versions the comparison is made per environment
+    (:func:`_forked_drift`) over ``environments`` — the ones this lock must be
+    right for; with none given such a package is refused rather than matched
+    against any of its versions. An empty list means consistent.
     """
     problems: list[str] = []
+    forked: dict[str, list[tuple[str, str | None]]] = {}
     # Undecodable bytes are integrity()'s to report; here they must not crash.
     for line in lockfile.read_bytes().decode("utf-8", errors="replace").splitlines():
         match = _PIN_RE.match(line)
         if not match:
             continue
         name, version = _normalise(match.group(1)), match.group(2)
-        expected = uv_versions.get(name)
-        if expected != version:
-            problems.append(
-                f"{lockfile.name}: {name}=={version} (uv.lock has {expected or 'MISSING'})"
-            )
+        recorded = uv_versions.get(name, {})
+        if len(recorded) > 1:
+            _, _, rest = line.partition(";")
+            marker = rest.strip().removesuffix("\\").strip()
+            forked.setdefault(name, []).append((version, marker or None))
+            continue
+        if version not in recorded:
+            expected = next(iter(recorded), "MISSING")
+            problems.append(f"{lockfile.name}: {name}=={version} (uv.lock has {expected})")
+    for name, pins in forked.items():
+        problems += _forked_drift(lockfile.name, name, pins, uv_versions[name], environments)
     return problems
 
 
@@ -322,7 +691,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: uv.lock is unreadable: {exc}", file=sys.stderr)
         return 2
 
-    problems = [msg for lock in locks for msg in drift(lock, uv_versions)]
+    problems = [
+        msg for lock in locks for msg in drift(lock, uv_versions, LOCK_ENVIRONMENTS.get(lock.name))
+    ]
     problems += [msg for lock in locks for msg in integrity(lock, uv_hashes)]
     if problems:
         print("Derived pip locks have drifted from uv.lock — regenerate them", file=sys.stderr)
