@@ -196,6 +196,9 @@ _MARKER_TOKEN = re.compile(
     r"|'(?P<single>[^'\"]*)'|\"(?P<double>[^'\"]*)\"|(?P<word>[A-Za-z_][A-Za-z0-9_]*))"
 )
 _VERSION_LITERAL = re.compile(r"^\d+(?:\.\d+)*(?P<wildcard>\.\*)?$")
+#: A quoted string pip might read as a PEP 440 version (optional ``v``, then a
+#: digit). Deliberately wider than what parses: refusing too much fails closed.
+_VERSION_LIKE = re.compile(r"^\s*[vV]?\d")
 #: Bounds on what is parsed at all. The longest marker in the shipped files is
 #: under 150 characters; these are ceilings, not expectations.
 _MAX_MARKER_LENGTH = 2000
@@ -250,7 +253,8 @@ class _MarkerParser:
     Grammar: ``expr := term ('or' term)*``, ``term := atom ('and' atom)*``,
     ``atom := '(' expr ')' | operand op operand`` where an operand is a marker
     variable or a quoted string and ``op`` is ``== != < <= > >= in`` or
-    ``not in``. Exactly one side of a version comparison is a version variable.
+    ``not in``. Every comparison has exactly one variable and one quoted string,
+    and a version variable stands on the left.
     """
 
     def __init__(self, marker: str, environment: Mapping[str, str]) -> None:
@@ -327,18 +331,29 @@ class _MarkerParser:
             if self._take() != ("paren", ")"):
                 raise MarkerError("unbalanced parenthesis")
             return result
-        left_is_version, left = self._operand()
+        left_kind, left = self._operand()
         op = self._operator()
-        right_is_version, right = self._operand()
-        if left_is_version and right_is_version:
-            raise MarkerError("a version variable compared with a version variable")
-        if left_is_version or right_is_version:
+        right_kind, right = self._operand()
+        # Exactly one variable and one quoted string. pip (packaging.markers)
+        # substitutes the environment for ONE side only: in ``sys_platform !=
+        # sys_platform`` the right side is the literal text "sys_platform", so
+        # the marker is true where substituting both makes it false — a pin pip
+        # would install read here as one that never applies. Found by review on
+        # #389 and measured: such a pin at the wrong fork's version passed.
+        # Two quoted strings name no environment key at all and pip raises.
+        if (left_kind == "literal") == (right_kind == "literal"):
+            raise MarkerError("a comparison needs exactly one variable and one quoted string")
+        if "version" in (left_kind, right_kind):
+            if left_kind != "version":
+                raise MarkerError("a version variable must be on the left of its comparison")
             if op in ("in", "not in"):
                 raise MarkerError(f"{op!r} applied to a version variable")
-            if right_is_version:  # '3.12' <= python_version  ->  python_version >= '3.12'
-                flipped = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
-                return _compare_versions(right, flipped[op], left)
             return _compare_versions(left, op, right)
+        literal = right if right_kind == "literal" else left
+        if _VERSION_LIKE.match(literal) and op not in ("in", "not in"):
+            # pip compares as PEP 440 versions whenever the quoted string
+            # parses as one, whatever the variable; that is not modelled.
+            raise MarkerError(f"a version-like string compared with a string variable: {literal!r}")
         if op == "==":
             return left == right
         if op == "!=":
@@ -349,12 +364,15 @@ class _MarkerParser:
             return left not in right
         raise MarkerError(f"operator {op!r} is not defined for strings")
 
-    def _operand(self) -> tuple[bool, str]:
+    def _operand(self) -> tuple[str, str]:
+        """Return ``(kind, value)``: kind is ``literal``, ``version`` or ``string``."""
         kind, value = self._take()
         if kind == "literal":
-            return False, value
+            return "literal", value
         if kind == "word" and value in self._environment:
-            return value in _VERSION_VARIABLES, self._environment[value]
+            return ("version" if value in _VERSION_VARIABLES else "string"), self._environment[
+                value
+            ]
         raise MarkerError(f"not a known marker variable or quoted string: {value!r}")
 
     def _operator(self) -> str:
@@ -378,7 +396,9 @@ def marker_holds(marker: str, environment: Mapping[str, str]) -> bool:
     ``python_full_version`` (plain release numbers, ``.*`` allowed with
     ``==``/``!=``), and ``== != in`` / ``not in`` on the string variables in
     ``environment``. Anything else — ``extra``, ``~=``, ``===``, a
-    pre-release, an unknown variable, an ordering comparison on a string —
+    pre-release, an unknown variable, an ordering comparison on a string, a
+    variable compared with a variable or a string with a string, a version
+    variable on the right, a version-like string against a string variable —
     raises :class:`MarkerError`. It never evaluates code and never guesses:
     callers turn the error into a failed check.
     """

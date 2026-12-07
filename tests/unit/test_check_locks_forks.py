@@ -242,7 +242,8 @@ _LINUX_312 = TARGET_ENVIRONMENT
         ("python_version == '3.12'", True),
         ("python_version >= '3.9'", True),  # 12 > 9 numerically; '3.12' < '3.9' as text
         ("python_full_version == '3.12.4.0'", True),  # PEP 440 zero padding
-        ("'3.13' > python_full_version", True),
+        ("'linux' == sys_platform", True),
+        ("'lin' in sys_platform", True),
         ("sys_platform == 'linux'", True),
         ("sys_platform != 'linux'", False),
         ('sys_platform == "linux"', True),
@@ -275,6 +276,13 @@ def test_marker_values(marker: str, expected: bool) -> None:
         "extra == 'dev'",
         "python_full_version in '3.12'",
         "python_full_version == python_version",
+        "sys_platform != sys_platform",  # pip: variable against the TEXT "sys_platform"
+        "sys_platform == os_name",
+        "'linux' == 'linux'",
+        "'a' != 'b'",
+        "'3.13' > python_full_version",
+        "platform_machine == '64'",  # pip would compare these as versions
+        "os_name != 'v1'",
         "python_full_version >= '3.12.*'",
         "python_full_version >= '3.12rc1'",
         "python_full_version >= 'abc'",
@@ -333,3 +341,68 @@ def test_the_universal_grid_covers_what_it_says() -> None:
     }
     assert all(e.keys() == TARGET_ENVIRONMENT.keys() for e in UNIVERSAL_ENVIRONMENTS)
     assert set(LOCK_ENVIRONMENTS) == {"requirements.lock", "requirements-dev.lock"}
+
+
+@pytest.mark.unit
+def test_a_pin_pip_would_install_cannot_hide_behind_a_variable_variable_marker(
+    tmp_path: Path,
+) -> None:
+    """Found by review on #389: the wrong fork's version, active under pip.
+
+    pip reads ``sys_platform != sys_platform`` as true on Linux (the right side
+    is the text "sys_platform"). Substituting both sides made it false, so the
+    pin read as never applying and escaped the comparison.
+    """
+    problems = _drift(
+        tmp_path,
+        _ORDERS["target-version-first"],
+        "requirements.lock",
+        "cffi==2.1.0\ncffi==2.1.1 ; sys_platform != sys_platform\n",
+    )
+    assert len(problems) == 1
+    assert "cannot be evaluated" in problems[0]
+
+
+@pytest.mark.unit
+def test_whatever_the_evaluator_accepts_packaging_evaluates_the_same() -> None:
+    """Parity over generated comparisons, not only over the shipped markers.
+
+    Every ``operand op operand`` built from the variables, a spread of quoted
+    strings and every operator the tokeniser knows. The evaluator may refuse
+    more than ``packaging`` does; what it accepts must have the same value in
+    every environment, and it must refuse whatever ``packaging`` cannot
+    evaluate. A divergence here is a pin the checker and pip read differently.
+    """
+    from packaging.markers import InvalidMarker, Marker, UndefinedEnvironmentName
+
+    operands = [
+        *TARGET_ENVIRONMENT,
+        *(
+            f"'{text}'"
+            for text in (
+                "linux", "win32", "posix", "nt", "PyPy", "CPython", "x86_64", "lin", "",
+                "sys_platform", "3", "3.12", "3.12.*", "3.12.4", "3.15", "3.9", "64", "v1",
+            )
+        ),
+    ]  # fmt: skip
+    operators = ["==", "!=", "<", "<=", ">", ">=", "in", "not in"]
+    environments = (TARGET_ENVIRONMENT, *UNIVERSAL_ENVIRONMENTS[::7])
+    accepted = 0
+    for left in operands:
+        for op in operators:
+            for right in operands:
+                marker = f"{left} {op} {right}"
+                for environment in environments:
+                    try:
+                        mine = marker_holds(marker, environment)
+                    except MarkerError:
+                        continue
+                    accepted += 1
+                    try:
+                        reference = Marker(marker).evaluate(
+                            environment={**environment, "extra": ""}
+                        )
+                    except (InvalidMarker, UndefinedEnvironmentName) as exc:
+                        pytest.fail(f"accepted {marker!r}, which packaging refuses: {exc}")
+                    assert mine is reference, (marker, environment)
+    assert accepted > 1000, "the generated set exercised almost nothing"
