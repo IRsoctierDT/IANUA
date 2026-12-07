@@ -296,6 +296,28 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **Another local user can no longer hold the audit chain's lock against its writer.**
+  `AuditLogger.record` waits on `audit.log.lock` without a deadline, and anyone who can open
+  that file for reading can lock it. The lock is created `0o600`, but an existing wider one
+  was left as found. Measured with two unprivileged users, the directory at `0o755` and the
+  lock at `0o644`: the second user held the lock and the owner's `record()` blocked until
+  that process was killed, so no action gated on that chain could run. The writer now removes
+  the lock's group and other permission bits and refuses, with a `PermissionError` naming
+  both uids, a lock it does not own. The chain, its archives and its sidecars keep whatever
+  modes they have, and so does the directory. If you widened a chain's lock so a second
+  account could verify the chain, the next record undoes that. Not closed: a process that
+  opened the lock while it was still wide keeps its hold until it exits (`lslocks` names
+  it), and the wait itself is still unbounded. See `DESIGN.md` §11, 2026-12-06.
+- **A writer stuck behind the audit chain's lock now says so.** The wait still has no
+  deadline, so no record is refused, but it used to be silent. After 10 seconds, and every 60
+  seconds after that, the waiting process logs a warning to the `ianua.audit.lock` logger
+  (stderr unless you configure a handler) naming the lock file, its own pid and how long it
+  has waited; a second line records when the wait ends. A verifier waiting behind a writer is
+  reported the same way. The warning cannot name the holder: use `lslocks` on Linux or `lsof`
+  on the lock file. The 10 seconds comes from 19 measurement rounds in which the longest
+  legitimate wait was 0.2 seconds; a verification of a chain past roughly 1.7 million entries
+  (extrapolated, not measured) would also be reported. Nothing on the dashboard or in the
+  SLI report shows a stalled writer yet.
 - **`office_app_spawns_shell` no longer labels every match as PowerShell.** The rule
   matches an Office parent spawning `cmd.exe`, `powershell.exe`, `pwsh.exe`, `wscript.exe`
   or `mshta.exe`, but was tagged `T1059.001`, so a Word-spawns-`cmd.exe` event carried the
