@@ -25,6 +25,7 @@ from compliance.engine import run_controls
 from compliance.evidence import export_bundle, load_recent, record_run, verify_chain
 from compliance.trends import score_history
 from dashboard import intelligence_view
+from dashboard.audit_stall import stalled_writer_notice
 from dashboard.auth_gate import enforce
 from dashboard.compliance_view import (
     FRAMEWORK_DISCLAIMER,
@@ -62,6 +63,14 @@ st.caption(
     "AI operations platform — SOC automation, RAG pipelines, "
     "MITRE ATT&CK mapping, and agentic workflows for defensive cybersecurity."
 )
+
+# A writer stalled on an audit chain's lock stops every action gated on that
+# chain, so it is shown above everything else (dashboard/audit_stall.py).
+if (_stall := stalled_writer_notice(Path.cwd(), datetime.now(UTC).timestamp())) is not None:
+    if _stall.level == "error":
+        st.error(_stall.text)
+    else:
+        st.warning(_stall.text)
 
 st.sidebar.header("System Status")
 st.sidebar.write("Model:", os.environ.get("LLM_MODEL", "qwen3.5:9b"))

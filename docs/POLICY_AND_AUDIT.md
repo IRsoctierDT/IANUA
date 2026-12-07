@@ -144,6 +144,41 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
 | The dashboard caller is as strong as its sign-in | The signed-in identity is recorded; a passkey or hardware-key factor is a separate, owner-directed change to the dashboard's sign-in |
 | `data/agents/audit.log` is not in the backup set | `scripts/run_backup.py` names its chains explicitly and this one is new |
 
+## When an audit writer stalls
+
+A gated action does not run until its audit record is written, and the writer
+waits on the chain's lock (`audit.log.lock`) with no deadline, so that no record
+is ever refused. If something holds that lock and does not let go, every action
+gated on that chain waits with it. Three things report it:
+
+| Signal | When | Where to look |
+|---|---|---|
+| A warning from the waiting process | After 10 seconds, then every 60 | The `ianua.audit.lock` logger; stderr unless a handler is configured |
+| `audit-writers-stalled` breached | The next `scripts/report_sli.py` run after a writer has waited 10 seconds | The SLI report; its exit code is non-zero |
+| A red notice at the top of the dashboard | The next time the page is drawn | `dashboard/app.py` |
+
+What to do: find the process holding the lock with `lslocks` on Linux, or
+`lsof <path to audit.log.lock>` on macOS, and decide whether to wait for it or
+stop it. The lock is released when its holder exits. None of the three signals
+names the holder.
+
+What the signals do not cover:
+
+- A writer that has waited less than 10 seconds has reported nothing.
+- A *reader* waiting behind a writer (a verification) logs the warning but posts
+  no marker, so the SLI and the dashboard do not count it.
+- Only the four declared chains (`data/collect`, `data/events`, `data/pipeline`,
+  `data/compliance`) are looked at. A chain under `data/containment/` or
+  `data/rag/` is not.
+- The dashboard has no push: the notice appears when the page is next drawn.
+
+While a writer is stalled, the file `.waiting.audit.log.lock.<pid>.<thread>`
+sits beside the chain. It is removed when the wait ends. One left behind by a
+process that was killed is ignored (nothing holds a lock on it) and is safe to
+delete. `scripts/report_sli.py` gives each chain's lock 10 seconds and then
+reports that chain as unreadable, so the report returns even when a writer
+holds a lock for good.
+
 ## Future Enhancements
 
 - Extend `action_class` declarations as write/network tools are added.
