@@ -3,14 +3,19 @@
 
 """Policy-guarded capability wrapper for agent tool surfaces.
 
-The single, reusable enforcement primitive for *any* capability that reaches the
-filesystem, network, or a model. It evaluates the action against the policy engine
+The reusable enforcement primitive for a tool capability that reaches the
+filesystem or the network. It evaluates the action against the policy engine
 (AGENTS.md §5/§5.1), records the decision to the tamper-evident audit trail, and
 **fails closed** — only an ``allow`` decision runs; ``require_approval`` and ``deny``
 raise :class:`ToolBlockedError`.
 
-Both the MCP tool surface (``mcp/server.py``) and in-process agent tool adapters
-route through :func:`enforce`, so enforcement is implemented and tested once.
+The MCP tool surface (``mcp/server.py``) and the in-process tool adapters that call
+:func:`enforce` share this one implementation. **It is not the gate on a model
+call.** An earlier version of this docstring said every path to a model routes
+through here, and none did. Text generation is gated in its own transport
+(``agents/tools/llm.py::_send_gated``), which records under the ``model:`` action
+prefix and, unlike :func:`enforce`, refuses to run without an audit logger. The
+embedder (``rag/embeddings.py``) is gated by neither yet.
 
 Staged rollout: pass ``report_only=True`` to record what *would* be blocked without
 raising — for observing a new policy in production before turning on enforcement.

@@ -102,7 +102,8 @@ fails to load rather than matching everything.
 | Rule | Writer (verified against the shipped code) | Selector | Classification |
 |---|---|---|---|
 | `PEP-TOOL-GATE` | `agents/tools/guarded.py::enforce`: `action="tool:<name>"`, actor suffixed `[report-only]` in report mode | action prefix `tool:` | `allow`→allowed · `deny`→blocked · `require_approval`→held |
-| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `sandbox:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
+| `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `model:`, `sandbox:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
+| `PEP-MODEL-GATE` | `agents/tools/llm.py::_send_gated`: one record per attempted model call, action `model:llm:generate`, class `model_inference`, actor the caller's principal; no report-only mode | action exact, class exact | `allow`→allowed · `deny`→blocked · `require_approval`→held |
 | `PEP-PROMPT-INJECTION` | `agents/policies/injection_screen.py::screen`: one record per segment, action `screen:prompt_injection.direct` or `.indirect`, class `read_only`, actor suffixed `[report-only]` in report mode | action exact (both channels), any class; reads its reasons with the `injection_screen` grammar (§3.3), which refuses any class but `read_only` | `allow`→allowed · `deny`→withheld |
 
 A statement lists only the outcomes its rule declares. The approval gate cannot hold an
@@ -114,6 +115,20 @@ screen rule selects its two actions exactly, and a refused approval always recor
 Excluding `screen:` would only drop a refusal whose caller named a screen action as the
 capability, which would then be counted by no rule. A forged record that does match both
 is refused by both, as every overlap is.
+
+The approval rule **does** exclude `model:` (added 2026-12-06 with `PEP-MODEL-GATE`).
+The model gate always writes class `model_inference` and the approval rule requires
+`containment`, so no real record matches both. The exclusion is for the forged or
+miswritten one: a `model:llm:generate` record under the approval actor and class would
+otherwise be counted as a refused containment approval. A security test writes exactly
+that record and asserts neither rule counts it.
+
+`PEP-MODEL-GATE` declares no reason grammar. Its decision comes from the policy engine,
+not a versioned detector, so there is no detector identity to bind and nothing from its
+reasons reaches a statement. A `deny` is a deny-list label, a re-gated class, or a
+destination that is not loopback or a declared lab host; a `require_approval` is a
+re-gated class or a non-loopback host with no `llm:remote` grant. The counts do not say
+which.
 
 **Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
 for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not

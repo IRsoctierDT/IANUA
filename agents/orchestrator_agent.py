@@ -10,6 +10,13 @@ combined structured results. Input validation is fail-closed and delegated to
 the boundary agents: ``SocAnalystAgent`` validates the raw log input and
 ``IncidentReportAgent`` validates the report path — malformed input raises
 before any partial work is done.
+
+The only model call is the incident report's AI narrative. It is made through a
+generator from ``agents/tools/llm.py``, which decides and records every call
+under a :class:`~agents.tools.llm.ModelContext` (policy engine, audit chain,
+principal). An orchestrator built with neither a generator nor a
+``model_context`` has no generator and calls no model: there is no ambient
+default.
 """
 
 import json
@@ -23,11 +30,12 @@ from agents.incident_report_agent import IncidentReportAgent
 from agents.knowledge_base_agent import KnowledgeBaseAgent
 from agents.mitre_mapper_agent import MitreMapperAgent
 from agents.policies.audit import AuditLogger
+from agents.policies.injection_screen import Channel
 from agents.response import ResponsePlanner
 from agents.risk_engine import RiskContribution, RiskEngine
 from agents.soc_analyst_agent import SocAnalystAgent
 from agents.threat_intel_agent import ThreatIntelAgent
-from agents.tools.llm import Generator, resolve_generator
+from agents.tools.llm import Generator, ModelContext, resolve_generator
 from agents.tools.scanner_labels import canary_source, label_source
 from intel import IntelStore
 
@@ -37,9 +45,11 @@ class OrchestratorAgent:
         self,
         *,
         generator: Generator | None = None,
+        model_context: ModelContext | None = None,
         intel_store: IntelStore | None = None,
         intel_as_of: date | None = None,
         screen_audit: AuditLogger | None = None,
+        screen_channel: Channel = "indirect",
     ) -> None:
         self.soc = SocAnalystAgent()
         self.mitre = MitreMapperAgent()
@@ -54,14 +64,31 @@ class OrchestratorAgent:
         # Risk-based alerting: aggregates the sequence's per-event scores into
         # per-entity (source) risk findings (deterministic; see RiskEngine).
         self.risk = RiskEngine()
-        # On by default via env (LLM_NARRATIVE=auto): the report's AI narrative is
-        # produced when a local model is reachable, and fails soft otherwise. Pass
-        # an explicit generator to override, or set LLM_NARRATIVE=off to disable.
-        self.generator = generator if generator is not None else resolve_generator()
+        # The report's AI narrative needs a generator, and a generator needs a
+        # ModelContext: the policy engine, audit chain and principal every model
+        # call is decided and recorded under (agents/tools/llm.py). With a context,
+        # the environment picks the backend (LLM_NARRATIVE=auto|on|off, LLM_BACKEND)
+        # and the narrative fails soft if the model is unreachable. With neither a
+        # generator nor a context there is no generator, so nothing is sent: an
+        # orchestrator built with no arguments used to resolve one from the
+        # environment and call the model with no decision and no record.
+        if generator is not None:
+            self.generator: Generator | None = generator
+        elif model_context is not None:
+            self.generator = resolve_generator(model_context)
+        else:
+            self.generator = None
         # The audit chain for the prompt-injection screen on the narrative's input
         # (agents/policies/injection_screen.py). The screen enforces either way; this
-        # is what makes its decisions evidence.
+        # is what makes its decisions evidence. It defaults to the model context's
+        # chain, so a caller that supplies a context records the screen as well.
+        if screen_audit is None and model_context is not None:
+            screen_audit = model_context.audit
         self.screen_audit = screen_audit
+        # How the screen labels the narrative's input. ``indirect`` for logs the
+        # system read (collected, scheduled, a file on disk); the dashboard passes
+        # ``direct``, since there the log is the signed-in user's own input.
+        self.screen_channel: Channel = screen_channel
 
     def _verified_citations(
         self, soc_result: dict[str, Any], mitre_result: dict[str, Any]
@@ -143,6 +170,7 @@ class OrchestratorAgent:
             citations_verified=True,
             generator=self.generator,
             screen_audit=self.screen_audit,
+            screen_channel=self.screen_channel,
         )
 
         return {
@@ -170,7 +198,10 @@ class OrchestratorAgent:
         in a dedicated "Sequence Correlation" section. Threat intel covers the
         union of indicators across the whole sequence.
 
-        Deterministic and network-free like ``process_log``; input validation is
+        Deterministic apart from the report's AI narrative, which is the one
+        model call ``process_log`` makes too: with a generator configured it sends
+        the narrative's facts line to the model server, through the model gate.
+        With no generator nothing leaves the process. Input validation is
         fail-closed (delegated to ``analyze_sequence``).
         """
         event_list: list[str | dict[str, Any]] = list(events)
@@ -247,6 +278,7 @@ class OrchestratorAgent:
             citations_verified=True,
             generator=self.generator,
             screen_audit=self.screen_audit,
+            screen_channel=self.screen_channel,
         )
 
         return {
@@ -265,6 +297,7 @@ class OrchestratorAgent:
 
 if __name__ == "__main__":
     log = "Failed password for root from 10.0.0.5 port 22 ssh2"
+    # No model context, so no generator: this demonstration is deterministic.
     agent = OrchestratorAgent()
     result = agent.process_log(log)
     print(result)

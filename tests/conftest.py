@@ -16,7 +16,14 @@ before #256. A test that needs a key sets one, generated at run time.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+
+from agents.policies.approval import PolicyEngine
+from agents.policies.audit import AuditLogger
+from agents.policies.principal import Principal
+from agents.tools.llm import ModelContext
 
 #: Every variable :func:`agents.policies.audit.signer_from_env` and
 #: :func:`agents.policies.audit.verifier_from_env` read.
@@ -32,3 +39,18 @@ def _disable_llm_narrative(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_ambient_audit_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _AUDIT_KEY_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def model_context(tmp_path: Path) -> ModelContext:
+    """A model-gate context for tests that build a real generator.
+
+    The shipped default policy (``model_inference`` allows), a chain under the
+    test's own temporary directory, and an explicit principal. Tests of the gate
+    itself build their own, with the policy or the chain they need to break.
+    """
+    return ModelContext(
+        engine=PolicyEngine(),
+        audit=AuditLogger(tmp_path / "model-gate" / "audit.log"),
+        principal=Principal("test"),
+    )

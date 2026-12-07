@@ -55,6 +55,7 @@ from typing import Literal
 ActionClass = Literal[
     "read_only",
     "collection",
+    "model_inference",
     "containment",
     "destructive",
     "external_network",
@@ -85,6 +86,20 @@ _DEFAULT_POLICY: dict[ActionClass, Decision] = {
     # credential deny-list. The gate decides *whether* this node collects; the
     # source validation decides *what* it may read.
     "collection": "allow",
+    # Sending a prompt to a text-generation model (agents/tools/llm.py). A class
+    # of its own for the reason collection has one: an operator must be able to
+    # stop every model call without stopping detection or tool dispatch, and a
+    # model call is the one action whose input is assembled from untrusted text.
+    #
+    # `allow` by default (owner decision, 2026-12-06), which makes this a kill
+    # switch plus an audit trail rather than a restriction, and that is stated
+    # rather than implied. What constrains a model call is the destination: an
+    # IP literal that is loopback or a declared lab host, checked in the
+    # transport's own gate. This class decides *whether* the node calls a model;
+    # the destination check decides *where* a call may go. No description is
+    # classified into this class (it has no `_CLASS_RULES` entry): the only
+    # route to it is the gate declaring it.
+    "model_inference": "allow",
     "containment": "allow",
     "destructive": "require_approval",
     "external_network": "require_approval",
@@ -329,6 +344,14 @@ class PolicyEngine:
                 "read-only, auto-allowed so an unattended schedule can run and "
                 "audited per pass (AGENTS.md §5 as amended, DESIGN.md §5 "
                 "boundary 14)."
+            )
+        elif decision == "allow" and action_class == "model_inference":
+            # Not "read-only/benign" either: the prompt is built from untrusted
+            # text and leaves the process, even if only for loopback.
+            reason = (
+                "Model inference — a prompt sent to a loopback or declared lab "
+                "model server, auto-allowed so the narrative can run unattended "
+                "and audited per call (AGENTS.md §5, DESIGN.md §11 2026-12-06)."
             )
         elif decision == "allow" and action_class == "containment":
             reason = (

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -14,6 +15,8 @@ from pathlib import Path
 import streamlit as st
 
 from agents.orchestrator_agent import OrchestratorAgent
+from agents.policies.principal import Principal, PrincipalError
+from agents.tools.llm import ModelContext, ModelGateError, UnavailableGenerator
 from agents.tools.ocsf import normalize as ocsf_normalize
 from compliance.attestations import AttestationError, record, store_path
 from compliance.attestations import load as load_attestations
@@ -82,7 +85,54 @@ if _pin := os.environ.get("IANUA_INTEL_SNAPSHOT_SHA256"):
         _snapshot = load_local_snapshot(Path.cwd(), sha256=_pin)
     except (IntelStoreError, OSError):
         _snapshot_error = True
-agent = OrchestratorAgent(intel_store=_snapshot, intel_as_of=_as_of)
+
+
+def _dashboard_principal(identity: str | None) -> Principal:
+    """Who the dashboard's model calls are recorded for.
+
+    ``identity`` is the gate's verified sign-in (``dashboard/auth_gate.py``), or
+    ``None`` in local synthetic mode. It is never read from the environment. An
+    identity outside the audit-safe alphabet (a ``+`` address, or one over 64
+    characters) is recorded as a short digest of itself rather than dropped, so the
+    call stays attributable to one account.
+    """
+    if identity is None:
+        return Principal("dashboard")
+    try:
+        return Principal("dashboard", identity)
+    except PrincipalError:
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+        return Principal("dashboard", f"id-{digest}")
+
+
+# The AI narrative's model call is decided by the committed policy bundle and
+# recorded, with the prompt-injection screen's decision, to this chain (gitignored
+# lab data). If the context cannot be opened there is no generator, and the report
+# stays deterministic: the dashboard never calls a model ungated.
+_MODEL_AUDIT = Path("data") / "agents" / "audit.log"
+try:
+    _model_context: ModelContext | None = ModelContext.open(
+        principal=_dashboard_principal(_gate.identity), audit_path=_MODEL_AUDIT
+    )
+except ModelGateError:
+    _model_context = None
+    st.sidebar.warning(
+        "AI narrative disabled: the model gate's policy bundle or audit chain "
+        "could not be opened. Reports stay deterministic."
+    )
+# ``direct``: every log this orchestrator sees was pasted or uploaded by the signed-in
+# user, so the prompt-injection screen records it as the user's own input, not as a
+# resource the system read (owner decision, 2026-12-06).
+agent = OrchestratorAgent(
+    model_context=_model_context,
+    intel_store=_snapshot,
+    intel_as_of=_as_of,
+    screen_channel="direct",
+)
+if isinstance(agent.generator, UnavailableGenerator):
+    # Say why, rather than letting the narrative read "not enabled". The reason
+    # names the setting to change and never quotes the configured value.
+    st.sidebar.warning(f"AI narrative disabled: {agent.generator.reason}.")
 
 
 @st.cache_data

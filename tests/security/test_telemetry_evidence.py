@@ -37,7 +37,9 @@ from agents.policies.injection_screen import (
     parse_reason,
     screen,
 )
+from agents.policies.principal import Principal
 from agents.tools.guarded import ToolBlockedError, enforce
+from agents.tools.llm import ModelContext, ModelGateError, OllamaGenerator
 from compliance.telemetry import (
     DEFAULT_MAP_PATH,
     SUPPORTED_MAP_VERSIONS,
@@ -654,6 +656,68 @@ def test_a_forged_record_matching_both_rules_is_refused_by_both(tmp_path: Path) 
         assert stmts[rule_id].counts is None, rule_id
 
 
+# ------------------------------------------------------------- the model gate
+
+
+def _model_call(audit: AuditLogger, engine: PolicyEngine, host: str | None = None) -> None:
+    """One call through the real model gate, with a transport that sends nothing."""
+
+    def transport(url: str, body: dict[str, object], timeout: float) -> dict[str, object]:
+        return {"response": "ok"}
+
+    context = ModelContext(engine=engine, audit=audit, principal=Principal("narrative", "alice"))
+    generator = OllamaGenerator(context=context, transport=transport)
+    if host is not None:
+        generator.host = host  # swapped after construction, so the gate refuses at egress
+    with contextlib.suppress(ModelGateError):
+        generator.generate("facts that must not be recorded")
+
+
+def test_model_gate_decisions_from_the_real_writer_are_counted(tmp_path: Path) -> None:
+    """Allowed, blocked by the deny-list, held by a re-gated class, refused destination."""
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _model_call(audit, PolicyEngine())
+    _model_call(audit, PolicyEngine())
+    _model_call(audit, PolicyEngine(deny=["llm:generate"]))
+    _model_call(audit, PolicyEngine(policy={"model_inference": "require_approval"}))
+    _model_call(audit, PolicyEngine(), host="http://203.0.113.9:11434")
+    stmts = _statements(tmp_path / "audit.log", key)
+    stmt = stmts["PEP-MODEL-GATE"]
+    assert stmt.status is StatementStatus.SUPPORTED, stmt.reason
+    assert stmt.counts is not None
+    assert (stmt.counts.allowed, stmt.counts.blocked, stmt.counts.held) == (2, 2, 1)
+    assert stmt.counts.observed == 0, "the model gate has no report-only mode"
+    assert stmt.detector is None
+    dumped = json.dumps(stmt.to_dict()) + stmt.render()
+    for leaked in ("facts that must", "203.0.113.9", "alice", "qwen"):
+        assert leaked not in dumped
+    # A model record is attributed to its rule alone: no other rule counts or refuses it.
+    for rule_id in ("PEP-TOOL-GATE", "PEP-EXEC-APPROVAL", "PEP-PROMPT-INJECTION"):
+        assert stmts[rule_id].status is StatementStatus.NO_EVIDENCE, rule_id
+
+
+def test_a_model_record_claiming_the_approval_actor_is_not_an_approval(tmp_path: Path) -> None:
+    """Why the approval rule excludes ``model:``.
+
+    Its action selector is a catch-all with exclusions. A record with the model
+    gate's action, written under the approval gate's actor and class, would
+    otherwise be counted as a blocked containment approval.
+    """
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    audit.record(
+        actor="approval",
+        action="model:llm:generate",
+        action_class="containment",
+        decision="deny",
+        reason="r",
+    )
+    stmts = _statements(tmp_path / "audit.log", key)
+    assert stmts["PEP-EXEC-APPROVAL"].status is StatementStatus.NO_EVIDENCE
+    assert stmts["PEP-MODEL-GATE"].status is StatementStatus.NO_EVIDENCE
+
+
 # ------------------------------------------------------------ overclaiming
 
 
@@ -762,6 +826,7 @@ def test_the_shipped_map_loads_and_names_its_digest() -> None:
     assert {r.id for r in evidence_map.rules} == {
         "PEP-TOOL-GATE",
         "PEP-EXEC-APPROVAL",
+        "PEP-MODEL-GATE",
         "PEP-PROMPT-INJECTION",
     }
     assert re.fullmatch(r"[0-9a-f]{64}", evidence_map.digest)
@@ -776,7 +841,7 @@ def test_a_version_1_map_still_loads_and_reads_no_reasons() -> None:
         del rule["reason_grammar"]
     legacy = parse_evidence_map(json.dumps(raw).encode())
     assert legacy.version == 1
-    assert [r.reason_grammar for r in legacy.rules] == [None, None]
+    assert [r.reason_grammar for r in legacy.rules] == [None, None, None]
 
 
 # --------------------------------------------------------------- the period

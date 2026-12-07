@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 import pytest
 
 from agents.incident_report_agent import _build_narrative
-from agents.tools.llm import MAX_RESPONSE_BYTES, OllamaGenerator
+from agents.tools.llm import MAX_RESPONSE_BYTES, ModelContext, OllamaGenerator
 from agents.tools.validation import ValidationError
 
 _CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -95,20 +95,28 @@ def _assert_fails_closed(gen: OllamaGenerator) -> None:
     ],
 )
 def test_hostile_reply_from_the_model_server_is_a_validation_error(
-    reply: bytes, raw_serve: Callable[[bytes], str]
+    reply: bytes,
+    raw_serve: Callable[[bytes], str],
+    model_context: ModelContext,
 ) -> None:
-    _assert_fails_closed(OllamaGenerator(host=raw_serve(reply)))
+    _assert_fails_closed(OllamaGenerator(context=model_context, host=raw_serve(reply)))
 
 
 @pytest.mark.security
-def test_a_response_inside_the_bound_still_parses(raw_serve: Callable[[bytes], str]) -> None:
+def test_a_response_inside_the_bound_still_parses(
+    raw_serve: Callable[[bytes], str], model_context: ModelContext
+) -> None:
     text = "A" * 1000
-    gen = OllamaGenerator(host=raw_serve(_http(f'{{"response": "{text}"}}'.encode())))
+    gen = OllamaGenerator(
+        context=model_context, host=raw_serve(_http(f'{{"response": "{text}"}}'.encode()))
+    )
     assert gen.generate("x") == text
 
 
 @pytest.mark.security
-def test_a_negative_chunk_size_does_not_lift_the_bound(raw_serve: Callable[[bytes], str]) -> None:
+def test_a_negative_chunk_size_does_not_lift_the_bound(
+    raw_serve: Callable[[bytes], str], model_context: ModelContext
+) -> None:
     reply = _CHUNKED + b"-1\r\n" + b"A" * 64 * MAX_RESPONSE_BYTES  # outlasts both socket buffers
     with pytest.raises(ValidationError, match="exceeds"):  # not IncompleteRead after reading to EOF
-        OllamaGenerator(host=raw_serve(reply)).generate("x")
+        OllamaGenerator(context=model_context, host=raw_serve(reply)).generate("x")

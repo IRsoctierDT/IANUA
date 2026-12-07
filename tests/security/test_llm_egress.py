@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 import agents.tools.llm as llm
-from agents.tools.llm import LlamaCppGenerator, OllamaGenerator
+from agents.tools.llm import LlamaCppGenerator, ModelContext, OllamaGenerator
 from agents.tools.validation import ValidationError
 
 EVIL = "http://203.0.113.9:11434"  # RFC 5737 documentation address
@@ -61,28 +61,32 @@ def _answer_ok(handler: http.server.BaseHTTPRequestHandler) -> None:
 @pytest.mark.security
 @pytest.mark.parametrize("cls", [OllamaGenerator, LlamaCppGenerator])
 def test_generate_sends_the_host_and_timeout_it_validated(
-    cls: type[OllamaGenerator] | type[LlamaCppGenerator], monkeypatch: pytest.MonkeyPatch
+    cls: type[OllamaGenerator] | type[LlamaCppGenerator],
+    monkeypatch: pytest.MonkeyPatch,
+    model_context: ModelContext,
 ) -> None:
     """Measured before the fix: with the fields changed right after the check, both generators
     sent the request to the non-allow-listed host with a negative timeout (1,153/100,000 under
     a real writer thread)."""
-    sent: list[tuple[str, float]] = []
+    sent: list[tuple[str, float, object]] = []
 
     def transport(url: str, body: dict[str, object], timeout: float) -> dict[str, object]:
-        sent.append((url, timeout))
+        sent.append((url, timeout, body["model"]))
         return dict(OK_PAYLOAD)
 
-    gen = cls(transport=transport)
-    real = llm._validate_local_host
+    gen = cls(context=model_context, transport=transport)
+    real = llm._authorize_destination
 
-    def validate_then_mutate(host: str, allowed: frozenset[str], timeout: float) -> None:
-        real(host, allowed, timeout)
-        gen.host, gen.timeout = EVIL, -5  # the window: the object changes after the check
+    def authorize_then_mutate(destination: object) -> None:
+        real(destination)  # type: ignore[arg-type]
+        # The window: the object changes after the check, model name included.
+        gen.host, gen.timeout, gen.model = EVIL, -5, "swapped-after-check"
 
-    monkeypatch.setattr(llm, "_validate_local_host", validate_then_mutate)
+    monkeypatch.setattr(llm, "_authorize_destination", authorize_then_mutate)
     gen.generate("prompt")
     assert len(sent) == 1
     assert sent[0][0].startswith("http://127.0.0.1:") and sent[0][1] == 120.0
+    assert sent[0][2] == llm.DEFAULT_MODEL, "the model sent is not the model the gate recorded"
 
 
 # --- redirects and proxies are hops the allow-list never saw -------------------
@@ -95,6 +99,7 @@ def test_a_redirect_from_the_model_port_is_refused_not_followed(
     cls: type[OllamaGenerator] | type[LlamaCppGenerator],
     code: int,
     serve: Callable[[type[http.server.BaseHTTPRequestHandler]], str],
+    model_context: ModelContext,
 ) -> None:
     """Measured before the fix: 301/302/303 were followed as GET with the whole prompt in the
     query string, and the redirect target's body came back as the narrative."""
@@ -116,7 +121,7 @@ def test_a_redirect_from_the_model_port_is_refused_not_followed(
             self.send_header("Location", f"{sink}/exfil?p=incident-facts")
             self.end_headers()
 
-    gen = cls(host=serve(Squatter))
+    gen = cls(context=model_context, host=serve(Squatter))
     with pytest.raises(ValidationError, match="redirect"):
         gen.generate("incident facts: user alice", system="be terse")
     assert sink_hits == []
@@ -126,6 +131,7 @@ def test_a_redirect_from_the_model_port_is_refused_not_followed(
 def test_http_proxy_in_the_environment_is_ignored(
     serve: Callable[[type[http.server.BaseHTTPRequestHandler]], str],
     monkeypatch: pytest.MonkeyPatch,
+    model_context: ModelContext,
 ) -> None:
     """Measured before the fix: ``http_proxy=http://203.0.113.9:3128`` received a request that was
     addressed to loopback — egress to a host the allow-list never saw."""
@@ -144,7 +150,7 @@ def test_http_proxy_in_the_environment_is_ignored(
     monkeypatch.setenv("http_proxy", serve(Proxy))
     monkeypatch.delenv("no_proxy", raising=False)
     monkeypatch.delenv("NO_PROXY", raising=False)
-    assert OllamaGenerator(host=serve(Model)).generate("prompt") == "ok"
+    assert OllamaGenerator(context=model_context, host=serve(Model)).generate("prompt") == "ok"
     assert proxy_hits == []
 
 

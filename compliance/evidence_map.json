@@ -52,7 +52,7 @@
       "enforcement_point": "agents/policies/execution_approval.py::authorize",
       "match": {
         "actor": {"exact": ["approval"], "prefix": ["approval/"]},
-        "action": {"any": true, "exclude_prefix": ["containment:", "sandbox:", "tool:"]},
+        "action": {"any": true, "exclude_prefix": ["containment:", "model:", "sandbox:", "tool:"]},
         "action_class": {"exact": ["containment"]}
       },
       "report_only_actor_suffix": null,
@@ -76,6 +76,40 @@
           "framework": "SOC 2 (Trust Services Criteria)",
           "reference": "CC8.1",
           "rationale": "A firewall alias change is made only after a recorded, signed approval of that exact change, so the authorization precedes the change and is retained with it."
+        }
+      ]
+    },
+    {
+      "id": "PEP-MODEL-GATE",
+      "title": "Policy gate on text-generation model calls",
+      "enforcement_point": "agents/tools/llm.py::_send_gated",
+      "match": {
+        "actor": {"any": true},
+        "action": {"exact": ["model:llm:generate"]},
+        "action_class": {"exact": ["model_inference"]}
+      },
+      "report_only_actor_suffix": null,
+      "reason_grammar": null,
+      "outcomes": {
+        "allow": "allowed",
+        "deny": "blocked",
+        "require_approval": "held"
+      },
+      "framework_refs": [
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.4",
+          "rationale": "Every request to a text-generation model is decided and recorded before it is sent, allowed and refused alike, so the platform's use of the model is monitored while it runs rather than sampled. The record carries no prompt or response text."
+        },
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MANAGE 2.4",
+          "rationale": "A blocked or held decision shows that the documented mechanism for disengaging the model, a deny-list label or a re-gated class in the committed policy bundle, stopped calls when an operator used it."
+        },
+        {
+          "framework": "NIST CSF 2.0",
+          "reference": "PR.AA-05",
+          "rationale": "A model call proceeds only under a committed policy and only to a loopback address or a declared lab host, and each call is attributed to a named principal, which is access to the model defined in policy and enforced per request."
         }
       ]
     },

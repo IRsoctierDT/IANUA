@@ -20,7 +20,7 @@ IANUA feeds a local model from two places, and both carry text an attacker can i
 | Call site | What reaches the model | Channel |
 |---|---|---|
 | `scripts/ask_cyber_kb_ollama.py`, `scripts/ask_cyber_kb_chunked_ollama.py` | Passages retrieved from the knowledge-base vector store | **indirect** |
-| `agents/incident_report_agent.py::_build_narrative` (via `OrchestratorAgent`) | A facts line built from analysed log data, including its indicators | **indirect** |
+| `agents/incident_report_agent.py::_build_narrative` (via `OrchestratorAgent`) | A facts line built from analysed log data, including its indicators | **indirect** by default; **direct** from the dashboard, where the log is the signed-in user's own input |
 
 Before this change, neither path checked that text for injection, and nothing recorded a
 classification. Both paths now pass every untrusted segment through
@@ -87,10 +87,27 @@ Each record is written by `AuditLogger.record`, with these fields:
 injection, which arrives in the user's own input, from indirect injection, which arrives
 through a resource the system reads. That is a property of where the text came from, not
 of the text itself. The detector cannot tell the two apart, but the code that assembled
-the prompt can. Both shipped call sites are indirect. No shipped surface takes model
-input from a less-trusted user: the dashboard does not send text to a model, and the KB
-scripts' operator is the root of trust (DESIGN.md boundary 1). So `.direct` exists in the
-closed set and no shipped code emits it yet.
+the prompt can. So the label is a parameter of the narrative path, not a constant:
+
+- **`indirect`** (the default) for the KB-answer scripts' retrieved passages, and for a
+  log the system read: `cli/`, a scheduled run, any caller that does not say otherwise.
+- **`direct`** for the dashboard. Its SOC and batch tabs call
+  `OrchestratorAgent.process_log` and `process_sequence` on a log the signed-in user
+  pasted or uploaded, so the facts line is built from that user's own input. The
+  dashboard builds its orchestrator with `screen_channel="direct"` (owner decision,
+  2026-12-06).
+
+The label changes the audit action and nothing else. The same ruleset is matched and a
+match is withheld on either channel; what `direct` buys is that an assessor can count
+user-supplied input separately from input the system collected.
+
+**Corrected 2026-12-06.** This paragraph used to say that no shipped surface takes model
+input from a less-trusted user because "the dashboard does not send text to a model",
+and that no shipped code emits `.direct`. The first was wrong and the second is no
+longer true. One limit of the label: what the model reads on this path is a facts line
+of values *extracted* from the log (event type, severity, indicators), not the user's
+text verbatim. `direct` records where the input came from, not that the user's words
+reached the model. The KB scripts' operator is the root of trust (DESIGN.md boundary 1).
 
 **`source=?`** means a source was supplied but cannot be recorded safely. It might hold the
 audit delimiter, a `..` segment, a bidi control or be over 200 characters. It is marked
@@ -169,7 +186,11 @@ engine version exists. Bump it with every such change.
 - **A record is a decision, not proof of delivery.** If a later write fails, earlier
   records in the same call stay in the append-only chain, and nothing is sent.
 - **`audit=None` enforces silently.** The API allows it, for parity with `guarded.enforce`.
-  Both shipped call sites pass a chain; a new caller should too.
+  The KB scripts always pass a chain. The narrative path records to the chain of the
+  model context its orchestrator was built with, which `cli/` and `dashboard/app.py` now
+  supply; before 2026-12-06 those two ran the screen with no chain, and this line said
+  otherwise. An orchestrator built with neither a `screen_audit` nor a `model_context`
+  still screens silently, and a new caller should pass one.
 - **Report mode weakens the control.** Use `--screen-report-only` (scripts) or
   `screen_report_only=True` (`generate_report`) only during a deliberate staged rollout. The
   marker makes such decisions countable separately.
@@ -185,8 +206,11 @@ python scripts/audit_verify.py --log data/rag/screen_audit.log
 ```
 
 - **Default chain** for the KB scripts is `data/rag/screen_audit.log` (gitignored lab
-  data). `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain.
-  Without one, the narrative is still screened but nothing is recorded.
+  data), which now also holds the model gate's `model:llm:generate` records for the same
+  run. `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain, and
+  `OrchestratorAgent(model_context=...)` uses the context's chain for both the screen and
+  the model gate. `cli/` and the dashboard default to `data/agents/audit.log`. With
+  neither, the narrative is still screened but nothing is recorded, and no model is called.
 - **Sign the chain** with `AUDIT_ED25519_PRIVATE_KEY` (see `.env.example`) if its records
   will be handed to an assessor. An unsigned chain is recomputable by anyone who can write
   it.
