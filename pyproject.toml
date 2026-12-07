@@ -48,28 +48,28 @@ dev = [
   "pre-commit>=4.7.0",
   "packaging>=26.4",
   "pyyaml>=6.0.4",
-  "reportlab>=5.1.2",
-  "cryptography>=50.0.2",
+  "reportlab>=5.1.3",
+  "cryptography>=51.0.1",
   # The package builder for ci.yml's build job and release.yml. Declared here
   # so it installs hash-pinned from requirements-dev.lock instead of by name.
   "build>=1.6.1",
 ]
 
 dashboard = [
-  "streamlit>=1.67.0",
+  "streamlit>=1.68.0",
   # Streamlit's OIDC sign-in (st.login) needs Authlib; without it every
   # non-synthetic classification is a hard denial (dashboard/auth_gate.py).
-  "authlib>=1.9.10",
+  "authlib>=1.9.11",
   "qdrant-client>=1.20.0",
   "sentence-transformers>=6.3.0",
 ]
 
 pdf = [
-  "reportlab>=5.1.2",
+  "reportlab>=5.1.3",
 ]
 
 crypto = [
-  "cryptography>=50.0.2",
+  "cryptography>=51.0.1",
 ]
 
 # Coverage-guided fuzzing (tests/fuzz/, .github/workflows/fuzz.yml). Atheris
