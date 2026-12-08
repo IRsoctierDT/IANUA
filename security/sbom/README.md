@@ -259,6 +259,10 @@ conflicts resolved by text are how #346 kept a stale `ruff` pin in `uv.lock`.
   disagree with `uv.lock` (`scripts/check_locks.py`) or if `sbom.cdx.json` is not
   regenerated from the committed lock. So a Dependabot bump that updates `uv.lock`
   without refreshing the locks/SBOM is **blocked**, not silently merged.
+  Where `uv.lock` records a package at more than one version (it resolves `numpy`
+  differently below Python 3.12), the checker compares each pin in the environment
+  the lock is for: Linux/3.12 for `requirements.lock`, and a sample of Python
+  3.11–3.15 across four platforms for `requirements-dev.lock`.
 - **`python.cdx.json` components:** the same job compares the committed file's
   `name==version` list with a fresh `pip-audit` run (its serial number is
   random, so the bytes are not compared). Measured at `ae6293f`, a hand merge
