@@ -57,23 +57,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:  # script may run from anywhere
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.check_locks import uv_lock_hashes  # noqa: E402
+# TARGET_ENVIRONMENT mirrors the ``--python-platform x86_64-unknown-linux-gnu
+# --python-version 3.12`` flags passed to ``uv pip compile`` below; it lives in
+# check_locks so the lock is generated and checked against one definition.
+from scripts.check_locks import TARGET_ENVIRONMENT, uv_lock_hashes  # noqa: E402
 
 SBOM_DIR = REPO_ROOT / "security" / "sbom"
-
-#: PEP 508 marker environment for the SBOM/SCA deployment target (Linux/3.12).
-#: Mirrors the ``--python-platform x86_64-unknown-linux-gnu --python-version 3.12``
-#: flags passed to ``uv pip compile`` below; keep the two in sync.
-TARGET_ENVIRONMENT: dict[str, str] = {
-    "python_version": "3.12",
-    "python_full_version": "3.12.4",
-    "sys_platform": "linux",
-    "os_name": "posix",
-    "platform_system": "Linux",
-    "platform_machine": "x86_64",
-    "implementation_name": "cpython",
-    "platform_python_implementation": "CPython",
-}
 
 
 def lock_header(lock_path: Path) -> str:

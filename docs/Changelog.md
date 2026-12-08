@@ -307,6 +307,22 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **`scripts/check_locks.py` compares a package `uv.lock` records at several versions in
+  the environment the lock is for.** `uv.lock` can pin one package at different versions
+  for different Python versions or platforms, and the checker kept only whichever entry
+  was listed last. `numpy` and `scipy` passed by that accident; on #386 a `cryptography`
+  bump split `cffi` (2.1.0 below Python 3.15, 2.1.1 from it), the correct Linux/3.12 pin
+  was reported as drift, regeneration failed on its own output and the Dependabot repair
+  workflow could not commit. Each lock now declares the environments it must be right for
+  (`requirements.lock`: Linux/3.12; `requirements-dev.lock`: Python 3.11 to 3.15 on four
+  platforms, CPython and PyPy), and in each one a pin that applies there must be the
+  version `uv.lock` resolves there. The markers are evaluated by a small standard-library
+  evaluator that refuses anything outside its grammar, so the checker still imports
+  nothing third-party. Accepting any version `uv.lock` records for the name was weighed
+  and not taken: it would pass a pin left at the wrong version (measured: `numpy==2.4.6`
+  in the Linux/3.12 lock). Single-version packages are checked exactly as before.
+  **Residual:** the dev lock is compared on a sample of 40 environments, not proved for
+  all; a split on a boundary outside that sample is seen only at the sampled points.
 - **Another local user can no longer hold the audit chain's lock against its writer.**
   `AuditLogger.record` waits on `audit.log.lock` without a deadline, and anyone who can open
   that file for reading can lock it. The lock is created `0o600`, but an existing wider one
