@@ -41,6 +41,7 @@ import fcntl
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import stat
@@ -353,8 +354,133 @@ _LOCK_LOG = logging.getLogger("ianua.audit.lock")
 SLOW_LOCK_WARNING_SECONDS = 10.0
 SLOW_LOCK_REPEAT_SECONDS = 60.0
 
+#: How often a reader with a deadline retries the shared lock.
+_SHARED_LOCK_POLL_SECONDS = 0.05
 
-def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) -> None:
+
+#: The file a writer leaves beside its chain while it has been waiting on the
+#: lock for longer than :data:`SLOW_LOCK_WARNING_SECONDS`, so that something
+#: other than a process log can see the wait: ``sli`` reads these on its
+#: schedule. Named ``.waiting.<lock name>.<pid>.<thread id>``. The leading
+#: ``.waiting.`` is what keeps it out of the chain's *family*: every rule in
+#: this module and in ``scripts/run_backup.py`` that decides what belongs to a
+#: chain keys on names that start with the chain's own name, and this does not.
+WAIT_MARKER_PREFIX = ".waiting."
+
+#: The most a marker's content may be. It holds one small JSON object.
+_WAIT_MARKER_MAX_BYTES = 512
+
+#: The most directory entries :meth:`AuditLogger.waiting_writers` will read.
+_WAIT_MARKER_SCAN_CAP = 4096
+
+
+@dataclass(frozen=True)
+class WaitingWriter:
+    """One writer that has been waiting on a chain's lock for a reportable time.
+
+    ``since`` is when its wait began, in seconds since the epoch by that
+    process's clock, or ``None`` when the marker says nothing usable. The
+    writer is known to be alive and waiting either way: that comes from the
+    lock it holds on its marker, not from the marker's content.
+    """
+
+    pid: int
+    since: float | None
+
+
+def _wait_marker_path(lock_path: Path) -> Path:
+    """This thread's marker for a wait on ``lock_path``."""
+    return lock_path.with_name(
+        f"{WAIT_MARKER_PREFIX}{lock_path.name}.{os.getpid()}.{threading.get_native_id()}"
+    )
+
+
+def _post_wait_marker(marker: Path, since: float) -> int | None:
+    """Create ``marker`` and hold an exclusive lock on it; return its descriptor.
+
+    **The lock is the signal, and the file is only where to find it.** A
+    marker says "a writer is waiting" for exactly as long as that writer holds
+    ``LOCK_EX`` on it, and the kernel drops the lock when the process dies. So
+    a writer killed in the middle of its wait leaves a file that anyone can
+    lock, which reads as stale, and nothing has to guess from a pid whether
+    its owner still exists.
+
+    Created ``O_EXCL`` after removing whatever was at the name, so the
+    descriptor is on an inode this call made: the name is this process's and
+    thread's own, and anything already there is left over from a dead one
+    that had the same ids. Owner-only, like every other file here.
+
+    Returns ``None`` when the marker cannot be posted. The wait goes ahead
+    regardless: the chain lock is the control, the warning in the log is the
+    first report, and this is the second.
+    """
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            marker.unlink()
+        descriptor = os.open(
+            marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, _FILE_MODE
+        )
+    except OSError:
+        return None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(descriptor, json.dumps({"pid": os.getpid(), "since": since}).encode("ascii"))
+    except OSError:
+        _withdraw_wait_marker(marker, descriptor)
+        return None
+    return descriptor
+
+
+def _withdraw_wait_marker(marker: Path, descriptor: int) -> None:
+    """Remove ``marker`` and release its lock. Never raises."""
+    with contextlib.suppress(OSError):
+        marker.unlink()
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
+def _read_wait_marker(directory_fd: int, name: str, pid: int) -> WaitingWriter | None:
+    """The live writer behind one marker, or ``None`` when the marker is stale.
+
+    Stale means nobody holds its lock: the writer finished between the
+    directory listing and this open, or died while waiting. Opened relative to
+    the directory descriptor with ``O_NOFOLLOW`` and required to be a regular
+    file, like every other open in this module. Raises ``OSError`` for a
+    marker that cannot be inspected, which the caller reports and does not
+    read as "nobody is waiting".
+    """
+    try:
+        descriptor = os.open(name, _READ_OPEN_FLAGS, dir_fd=directory_fd)
+    except FileNotFoundError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(errno.EINVAL, f"audit wait marker {name} is not a regular file")
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raw = os.read(descriptor, _WAIT_MARKER_MAX_BYTES + 1)
+        else:
+            return None
+    finally:
+        os.close(descriptor)
+    since: float | None = None
+    if len(raw) <= _WAIT_MARKER_MAX_BYTES:
+        with contextlib.suppress(ValueError):
+            content = json.loads(raw)
+            value = content.get("since") if isinstance(content, dict) else None
+            if (
+                isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+            ):
+                since = float(value)
+    return WaitingWriter(pid=pid, since=since)
+
+
+def _flock_reporting_a_slow_wait(
+    descriptor: int, operation: int, path: Path, *, post_marker: bool = False
+) -> None:
     """Take ``operation`` on ``descriptor``, waiting without limit, and say so if it is slow.
 
     The wait stays unbounded for the reason :meth:`AuditLogger._exclusive`
@@ -377,6 +503,14 @@ def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) ->
     ``lsof``, which this module does not do (no subprocess). The message names
     the lock file and those commands instead.
 
+    **A writer also leaves a marker**, when ``post_marker`` is set: a file
+    beside the chain, posted with the first warning and removed when the wait
+    ends, which :meth:`AuditLogger.waiting_writers` reads. A process log is
+    read by whoever is looking at that process; the marker is what lets the
+    scheduled SLI report see a stalled writer. Readers do not post one: a
+    reader's contract is that it creates nothing, and
+    ``tests/security/test_sli_hardening.py`` holds it to that.
+
     If the watcher cannot be started the wait goes ahead unreported: the lock
     is the control and the report is not. Raises ``OSError`` exactly as
     ``fcntl.flock`` does.
@@ -389,12 +523,19 @@ def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) ->
         return
 
     started = time.monotonic()
+    started_wall = time.time()
     acquired = threading.Event()
     reported = threading.Event()
+    marker = _wait_marker_path(path)
+    posted: list[int] = []
 
     def watch() -> None:
         delay = SLOW_LOCK_WARNING_SECONDS
         while not acquired.wait(delay):
+            if post_marker and not reported.is_set():
+                marker_fd = _post_wait_marker(marker, started_wall)
+                if marker_fd is not None:
+                    posted.append(marker_fd)
             reported.set()
             _LOCK_LOG.warning(
                 "audit lock %r has been held by another process for %.0fs and pid %d is "
@@ -419,6 +560,8 @@ def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) ->
         acquired.set()
         if watching:
             watcher.join()
+        for marker_fd in posted:
+            _withdraw_wait_marker(marker, marker_fd)
     if reported.is_set():
         _LOCK_LOG.warning(
             "audit lock %r was taken by pid %d after waiting %.0fs",
@@ -426,6 +569,39 @@ def _flock_reporting_a_slow_wait(descriptor: int, operation: int, path: Path) ->
             os.getpid(),
             time.monotonic() - started,
         )
+
+
+def _flock_shared_within(descriptor: int, path: Path, timeout: float) -> None:
+    """Take a shared lock on ``descriptor``, or raise ``TimeoutError`` after ``timeout`` seconds.
+
+    For a reader that must come back with an answer, which is the one case a
+    deadline costs nothing: a writer's deadline would refuse a record, while a
+    reader's refuses only its own report, and "this chain could not be read
+    because its lock is held" is a report. ``scripts/report_sli.py`` is that
+    reader. Measured before this existed, an exclusive holder that never
+    released left the report waiting with it, so the one tool meant to say the
+    platform was stalled said nothing.
+
+    Polls, which :func:`_flock_reporting_a_slow_wait` refuses to do for a
+    writer. A poller can lose the lock to other arrivals, and here that ends
+    as a timeout the caller reports, not as a writer waiting for ever.
+    ``TimeoutError`` is an ``OSError``, so callers that handle an unreadable
+    chain already handle this.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    errno.ETIMEDOUT,
+                    f"audit lock {path} was still held exclusively after {timeout:g}s; "
+                    "the chain was not read",
+                ) from None
+            time.sleep(_SHARED_LOCK_POLL_SECONDS)
+        else:
+            return
 
 
 def _opener_owner_only(path: str, flags: int) -> int:
@@ -718,7 +894,9 @@ class AuditLogger:
         descriptor = _open_regular_descriptor(self._lock_path, _LOCK_OPEN_FLAGS)
         try:
             _restrict_lock_to_owner(descriptor, self._lock_path)
-            _flock_reporting_a_slow_wait(descriptor, fcntl.LOCK_EX, self._lock_path)
+            _flock_reporting_a_slow_wait(
+                descriptor, fcntl.LOCK_EX, self._lock_path, post_marker=True
+            )
             try:
                 yield
             finally:
@@ -727,7 +905,7 @@ class AuditLogger:
             os.close(descriptor)
 
     @contextlib.contextmanager
-    def _shared(self) -> Iterator[None]:
+    def _shared(self, lock_timeout: float | None = None) -> Iterator[None]:
         """Read the chain and its signature as one pair, when a lock exists.
 
         Shared, not exclusive, so concurrent readers never serialise against
@@ -759,13 +937,59 @@ class AuditLogger:
             return
         descriptor = _open_regular_descriptor(self._lock_path, _LOCK_OPEN_FLAGS & ~os.O_CREAT)
         try:
-            _flock_reporting_a_slow_wait(descriptor, fcntl.LOCK_SH, self._lock_path)
+            if lock_timeout is None:
+                _flock_reporting_a_slow_wait(descriptor, fcntl.LOCK_SH, self._lock_path)
+            else:
+                _flock_shared_within(descriptor, self._lock_path, lock_timeout)
             try:
                 yield
             finally:
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
         finally:
             os.close(descriptor)
+
+    def waiting_writers(self) -> list[WaitingWriter]:
+        """Writers that have waited on this chain's lock past the warning threshold.
+
+        Read-only: lists the chain's directory, opens each marker read-only and
+        tries a shared lock on it without blocking. A marker nobody holds a
+        lock on is stale and is left where it is, not counted and not removed.
+        Returns an empty list when the directory does not exist.
+
+        This sees only what a writer posted, so it is silent about a wait
+        shorter than :data:`SLOW_LOCK_WARNING_SECONDS`, about a waiting
+        *reader*, and about a writer that could not create its marker.
+
+        Raises ``OSError`` when the directory or a marker cannot be inspected,
+        including a directory holding more than a few thousand entries. A
+        caller must not read that as "nobody is waiting".
+        """
+        pattern = re.compile(
+            rf"^{re.escape(WAIT_MARKER_PREFIX + self._lock_path.name)}\.(\d{{1,10}})\.\d{{1,20}}$"
+        )
+        try:
+            directory = os.open(
+                self._lock_path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            )
+        except FileNotFoundError:
+            return []
+        try:
+            names: list[tuple[str, int]] = []
+            with os.scandir(directory) as entries:
+                for count, entry in enumerate(entries, start=1):
+                    if count > _WAIT_MARKER_SCAN_CAP:
+                        raise OSError(
+                            errno.EOVERFLOW,
+                            f"{self._lock_path.parent} holds more than "
+                            f"{_WAIT_MARKER_SCAN_CAP} entries; its wait markers were not read",
+                        )
+                    match = pattern.match(entry.name)
+                    if match:
+                        names.append((entry.name, int(match.group(1))))
+            found = [_read_wait_marker(directory, name, pid) for name, pid in sorted(names)]
+        finally:
+            os.close(directory)
+        return [writer for writer in found if writer is not None]
 
     def reading(self) -> contextlib.AbstractContextManager[None]:
         """Hold the chain still for a reader outside this class.
@@ -1188,7 +1412,7 @@ class AuditLogger:
         """
         return self.verify_report().intact
 
-    def verify_report(self) -> VerificationReport:
+    def verify_report(self, *, lock_timeout: float | None = None) -> VerificationReport:
         """Recompute the chain and return a structured diagnosis.
 
         Verification spans the archived segments (oldest first) and the active
@@ -1209,8 +1433,15 @@ class AuditLogger:
         Takes a *shared* lock while it reads, when one exists — see
         :meth:`_shared`. Without it a reader racing a single writer reported
         the chain broken 22.4% of the time with no defect present.
+
+        The wait for that lock has no limit unless ``lock_timeout`` is given.
+        With it, a lock still held exclusively after that many seconds raises
+        ``TimeoutError`` (an ``OSError``) and nothing is read: for a caller
+        such as the SLI report, which must return even when a writer is stuck.
         """
-        with self._shared():
+        if lock_timeout is not None and not (math.isfinite(lock_timeout) and lock_timeout >= 0):
+            raise ValueError("lock_timeout must be a finite, non-negative number of seconds")
+        with self._shared(lock_timeout):
             return self._verify_report_locked()
 
     def find_record(

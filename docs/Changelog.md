@@ -5,6 +5,17 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A stalled audit writer now shows up in the SLI report and on the dashboard.** A writer
+  that has waited more than 10 seconds on its chain's lock leaves a small marker file beside
+  the chain until the wait ends. `scripts/report_sli.py` has a new objective,
+  `audit-writers-stalled` (target: none), which names each stalled writer's chain, pid and
+  wait, and the dashboard shows a red notice at the top of the page. A marker that cannot be
+  read is reported as unknown or as a warning, never as "nobody waiting". The SLI report no
+  longer hangs behind the same stuck lock: it gives each chain 10 seconds and then reports
+  that chain as unreadable. Not counted: waits under 10 seconds, a waiting verifier, and
+  chains outside the four the SLI declares. The dashboard notice appears when the page is
+  next drawn. Nothing here releases the lock or names its holder; see "When an audit writer
+  stalls" in `docs/POLICY_AND_AUDIT.md`.
 - **A policy decision and an audit record behind every call to a text-generation model
   (`model_inference`).** Until now no path to a model had either: `cli/` and the dashboard
   reached `agents/tools/llm.py`'s `urllib` egress with no policy engine and no audit

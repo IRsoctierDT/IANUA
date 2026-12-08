@@ -44,7 +44,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from agents.policies.audit import AuditLogger, verifier_from_env
+from agents.policies.audit import SLOW_LOCK_WARNING_SECONDS, AuditLogger, verifier_from_env
 from collect import OffsetError, Position, load_offsets, offsets_path
 from pipeline import CursorError, cursor_path, load_cursor
 from sli.objectives import BY_ID
@@ -571,7 +571,10 @@ def measure_audit_chains_intact(root: Path, now: float) -> Measurement:
         try:
             if not logger.exists():
                 continue
-            report = logger.verify_report()
+            # Bounded, so a writer stuck holding the lock costs this report
+            # one chain's verdict and not the whole report: without the bound
+            # the wait has no limit and nothing below would be printed.
+            report = logger.verify_report(lock_timeout=SLOW_LOCK_WARNING_SECONDS)
         except OSError as exc:
             # A chain that is there and cannot be read is a breach, not an
             # absence: counted as present and not intact.
@@ -592,6 +595,80 @@ def measure_audit_chains_intact(root: Path, now: float) -> Measurement:
     if broken:
         detail = f"{detail}; broken: {', '.join(broken)}"
     return Measurement(len(intact) / len(present), detail)
+
+
+@dataclass(frozen=True, slots=True)
+class StalledWriters:
+    """What the wait markers beside the declared chains say, for more than one reader.
+
+    ``directories`` is how many declared chains have a directory to look in,
+    ``waiting`` is one line per writer that is alive and waiting, and
+    ``unreadable`` names the first chain whose markers could not be inspected,
+    or is ``None``. Kept apart from the :class:`Measurement` so the dashboard
+    can tell "nothing has run here yet" from "could not look", which a single
+    unmeasurable value does not distinguish.
+    """
+
+    directories: int
+    waiting: tuple[str, ...]
+    unreadable: str | None
+
+
+def stalled_audit_writers(root: Path, now: float) -> StalledWriters:
+    """Read every declared chain's wait markers. Never raises for an unreadable one."""
+    directories = 0
+    waiting: list[str] = []
+    for relative in CHAIN_FILES:
+        if not (root / relative).parent.is_dir():
+            continue
+        try:
+            writers = AuditLogger(root / relative).waiting_writers()
+        except OSError as exc:
+            return StalledWriters(
+                directories,
+                tuple(waiting),
+                f"the wait markers beside {relative} cannot be read ({type(exc).__name__})",
+            )
+        directories += 1
+        for writer in writers:
+            if writer.since is None:
+                waited = "for an unreadable time"
+            else:
+                waited = f"for {max(0.0, now - writer.since):.0f}s"
+            waiting.append(f"{relative} pid {writer.pid} {waited}")
+    return StalledWriters(directories, tuple(waiting), None)
+
+
+def measure_audit_writers_stalled(root: Path, now: float) -> Measurement:
+    """How many writers are stalled on the lock of a declared audit chain.
+
+    A writer that has waited on its chain's lock past the warning threshold
+    posts a marker beside the chain and holds a lock on it for as long as it
+    waits (:meth:`agents.policies.audit.AuditLogger.waiting_writers`). This
+    counts those writers across :data:`CHAIN_FILES` and names each one's
+    chain, pid and how long it has waited.
+
+    ``UNKNOWN`` when no declared chain has a directory yet, as
+    :func:`measure_audit_chains_intact` is for the same root, and when a
+    directory or a marker cannot be inspected: a marker this probe could not
+    read is not evidence that nobody is waiting.
+
+    What a zero does **not** show. A writer waiting for less than the
+    threshold has posted nothing. A waiting *reader* never posts. A chain
+    outside :data:`CHAIN_FILES` is not looked at. And a writer blocked
+    anywhere other than this lock is not this indicator's subject.
+    """
+    found = stalled_audit_writers(root, now)
+    if found.unreadable is not None:
+        return Measurement(None, found.unreadable)
+    if not found.directories:
+        return Measurement(None, "no audit chain directory exists under the lab-data root yet")
+    if not found.waiting:
+        return Measurement(0.0, f"no writer is stalled on the lock of {found.directories} chain(s)")
+    return Measurement(
+        float(len(found.waiting)),
+        f"{len(found.waiting)} writer(s) stalled on an audit lock: {'; '.join(found.waiting)}",
+    )
 
 
 _NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -694,5 +771,6 @@ MEASURERS: dict[str, Callable[[Path, float], Measurement]] = {
     "store-intact": measure_store_intact,
     "store-readable": measure_store_readable,
     "audit-chains-intact": measure_audit_chains_intact,
+    "audit-writers-stalled": measure_audit_writers_stalled,
     "backup-present": measure_backup_present,
 }

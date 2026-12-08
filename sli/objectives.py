@@ -202,6 +202,23 @@ OBJECTIVES: tuple[Objective, ...] = (
         ),
     ),
     Objective(
+        id="audit-writers-stalled",
+        title="Writers stalled on an audit chain's lock",
+        unit="writer(s)",
+        direction=Direction.AT_MOST,
+        target=0.0,
+        rationale=(
+            "A gated action does not run until its audit record is written, "
+            "and the writer waits on the chain's lock without a deadline so "
+            "that no record is refused. A writer that has waited past "
+            "agents.policies.audit.SLOW_LOCK_WARNING_SECONDS posts a marker "
+            "beside its chain; this counts the markers whose writer is still "
+            "alive and waiting. That threshold is 50 times the longest "
+            "legitimate wait measured (DESIGN.md §11, 2026-12-06), so one "
+            "such writer is already a stall and the target is none."
+        ),
+    ),
+    Objective(
         id="backup-present",
         title="A backup exists to restore from",
         unit="(1 = yes)",
