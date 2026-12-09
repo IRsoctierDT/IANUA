@@ -5,6 +5,14 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A design reference for an IANUA-Broker console, as a PDF, under `docs/design/`.** It is
+  a two-page mockup exported on 2026-07-27 and is the reference the IANUA-Broker operator view is
+  built towards, not a description of what ships. `docs/design/README.md` maps each panel
+  to the report data it needs and to what the **Scan Reports** tab does today, names the
+  panels that need a scanner change and the actions that stay out of this repository, and
+  says that all of its data is invented and why the interactive HTML source is not tracked (it embeds
+  third-party code and can fetch from a public CDN). `.gitignore` now excludes JetBrains
+  `.idea/` project state.
 - **A stalled audit writer now shows up in the SLI report and on the dashboard.** A writer
   that has waited more than 10 seconds on its chain's lock leaves a small marker file beside
   the chain until the wait ends. `scripts/report_sli.py` has a new objective,
