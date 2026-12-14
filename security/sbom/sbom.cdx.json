@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:3a1551c0-9e64-53b2-b309-c0f2f99732d2",
+  "serialNumber": "urn:uuid:3555be09-5cd7-58ad-8c27-625e341812e1",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-07T13:09:30Z",
+    "timestamp": "2026-12-14T08:46:01Z",
     "tools": {
       "components": [
         {
@@ -294,11 +294,11 @@
       "purl": "pkg:pypi/hyperframe@6.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/hypothesis@6.170.28",
+      "bom-ref": "pkg:pypi/hypothesis@6.171.0",
       "name": "hypothesis",
       "type": "library",
-      "version": "6.170.28",
-      "purl": "pkg:pypi/hypothesis@6.170.28"
+      "version": "6.171.0",
+      "purl": "pkg:pypi/hypothesis@6.171.0"
     },
     {
       "bom-ref": "pkg:pypi/identify@2.6.19",
@@ -812,11 +812,11 @@
       "purl": "pkg:pypi/rpds-py@2026.5.1"
     },
     {
-      "bom-ref": "pkg:pypi/ruff@0.17.6",
+      "bom-ref": "pkg:pypi/ruff@0.17.7",
       "name": "ruff",
       "type": "library",
-      "version": "0.17.6",
-      "purl": "pkg:pypi/ruff@0.17.6"
+      "version": "0.17.7",
+      "purl": "pkg:pypi/ruff@0.17.7"
     },
     {
       "bom-ref": "pkg:pypi/safetensors@0.8.0",
