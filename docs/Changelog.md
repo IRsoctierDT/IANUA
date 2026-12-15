@@ -5,6 +5,8 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **`.gitignore` now excludes JetBrains `.idea/` project state**, which is per-machine and
+  records local paths.
 - **A stalled audit writer now shows up in the SLI report and on the dashboard.** A writer
   that has waited more than 10 seconds on its chain's lock leaves a small marker file beside
   the chain until the wait ends. `scripts/report_sli.py` has a new objective,
