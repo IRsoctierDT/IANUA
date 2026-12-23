@@ -149,7 +149,7 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
       - name: Mypy
-        run: mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli
+        run: mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli cli
 
   # ---------------------------------------------------------------- Stage 2
   security:
@@ -179,7 +179,7 @@ jobs:
         # requirements.lock; see security/sbom/requirements-dev.lock.
         run: pip install --require-hashes -r security/sbom/requirements-dev.lock
       - name: Bandit (SAST)
-        run: bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
+        run: bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard cli
       - name: pip-audit (SCA) — gate on the pinned closure
         # Audit the committed Linux/3.12 lock (declared [dev,dashboard] closure),
         # not the ephemeral CI environment. --disable-pip reads the fully-hashed

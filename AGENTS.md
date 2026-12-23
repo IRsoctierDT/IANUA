@@ -152,6 +152,7 @@ ianua/
 ├── sli/                       # Service-level indicators for the platform itself (fail-closed)
 ├── collect/                   # Local log collection (declared sources; reaches outside the project)
 ├── scripts/                   # Operational & maintenance CLIs (verify, SBOM, status page)
+├── cli/                       # User-facing entry points to the orchestrator (one log, or a batch file)
 ├── rag/                       # Ingestion, chunking, embedding, retrieval, citations
 ├── mcp/                       # MCP server + sandboxed tool execution
 ├── dashboard/                 # Streamlit command center (SOC, batch, KB, health)
@@ -958,7 +959,9 @@ passkey or hardware-key factor for the dashboard, which is a separate change to
 `dashboard/auth_gate.py` and the identity provider's configuration and is **not** made
 here. The dashboard labels its screen records `direct`, since the log there is the
 signed-in user's own input; every other path stays `indirect`.
-`cli/` supplies the context but stays outside the lint, type and coverage gates.
+`cli/` supplies the context and, since 2026-12-23, is inside every gate the other
+packages are: mypy, bandit, the coverage floor and `packages.find`. Its input boundary is
+`cli/_input.py`, held by `tests/security/test_cli_input_boundary.py`.
 
 ### 5.1 Approval Gates (human-in-the-loop)
 
@@ -1199,10 +1202,10 @@ ruff check .
 #    own interpreter, so a standalone install does not share one with the
 #    project. Measured without it on a fresh container: 134 errors in 132
 #    files, 132 of them a missing `pytest` stub. CI carries it too.
-mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli
+mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli cli
 
 # 5. Security static analysis (SAST) — same config and scope as CI
-bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
+bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard cli
 
 # 6. Drift gates — derived artifacts must match their sources
 python scripts/check_locks.py           # exported pip locks ↔ uv.lock
@@ -1380,8 +1383,8 @@ in the pipeline."
 
 1. **Setup** — pinned toolchain, cached deps, reproducible install.
 2. **Static analysis** — `ruff check`, `ruff format --check`, `mypy` over the same
-   fifteen packages §7 names (`agents attack intel ingest store correlation pipeline
-   collect scripts tests dashboard mcp rag compliance sli`). §8 claims §7 is mirrored
+   sixteen packages §7 names (`agents attack intel ingest store correlation pipeline
+   collect scripts tests dashboard mcp rag compliance sli cli`). §8 claims §7 is mirrored
    exactly, so this list is part of that claim: it had drifted to six of the fourteen,
    and `tests/unit/test_gate_scope_parity.py` now pins this prose as well as the §7
    block. Keep the two in step — the parity test is what caught `sli` missing here.

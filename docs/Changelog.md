@@ -5,6 +5,25 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **`cli/` is inside every quality gate, and its input is validated.**
+  `cli/run_incident.py` and `cli/batch_run_incidents.py` were in no gate scope: not
+  type-checked, not scanned by bandit, not counted by the coverage floor, not packaged.
+  They are now fully annotated and `cli` is in every scope
+  `tests/unit/test_gate_scope_parity.py` pins. Their shared input handling is one module,
+  `cli/_input.py`. **Behaviour changes:** a log file must be a regular file, valid UTF-8
+  and within a size limit (256 KiB for `run_incident.py`; 16 MiB, 10,000 entries and
+  256 KiB per entry for `batch_run_incidents.py`), and a directory, FIFO or device is
+  refused; `run_incident.py` refuses `--log` together with `--file`, where the file used
+  to win silently, and bounds `--log` at 256 KiB; every refusal prints `error: ...` and
+  exits 1 before any agent is built, where a missing file in `run_incident.py` or a
+  non-UTF-8 file in either used to end in a traceback; `batch_run_incidents.py`'s
+  message for a missing file changes from `Log file not found: <path>` to
+  `error: log file not found: <path>`; log lines and result values are printed with
+  control and bidi characters escaped (`\x1b`), where they were printed raw; and both
+  scripts import `cli._input`, so an editable install made before this change needs one
+  `uv sync` (or `pip install -e .`) to pick up the new package. Not changed: a symlink at
+  the log file is still followed, an empty batch file still completes with 0 entries, and
+  exit codes are still 1 for a refusal.
 - **`.gitignore` now excludes JetBrains `.idea/` project state**, which is per-machine and
   records local paths.
 - **A stalled audit writer now shows up in the SLI report and on the dashboard.** A writer

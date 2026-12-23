@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = [
   "agents*", "attack*", "intel*", "ingest*", "store*", "correlation*", "pipeline*", "collect*", "rag*",
-  "mcp*", "dashboard*", "scripts*", "compliance*", "sli*",
+  "mcp*", "dashboard*", "scripts*", "compliance*", "sli*", "cli*",
 ]
 exclude = ["tests*"]
 
@@ -127,7 +127,7 @@ ignore = [
 # through `tool.ruff.src` above.
 known-first-party = [
   "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "scripts", "tests",
-  "dashboard", "mcp", "rag", "compliance", "sli",
+  "dashboard", "mcp", "rag", "compliance", "sli", "cli",
 ]
 
 [tool.ruff.format]
@@ -142,7 +142,7 @@ exclude = ["*.md"]
 python_version = "3.11"
 files = [
   "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "scripts", "tests",
-  "dashboard", "mcp", "rag", "compliance", "sli",
+  "dashboard", "mcp", "rag", "compliance", "sli", "cli",
 ]
 warn_unused_configs = true
 warn_redundant_casts = true
@@ -201,6 +201,7 @@ addopts = [
   "--cov=mcp",
   "--cov=sli",
   "--cov=dashboard",
+  "--cov=cli",
   "--cov-report=term-missing",
   "--cov-fail-under=85",
 ]
@@ -214,7 +215,7 @@ markers = [
 branch = true
 source = [
   "agents", "attack", "intel", "ingest", "store", "correlation", "pipeline", "collect", "compliance",
-  "rag", "mcp", "sli", "dashboard",
+  "rag", "mcp", "sli", "dashboard", "cli",
 ]
 # dashboard/app.py and dashboard/pages/* are Streamlit scripts: they execute on
 # import and need Streamlit, which the test toolchain deliberately does not
