@@ -288,7 +288,8 @@ def _cases(result: str) -> list[Any]:
 
 
 def _case(name: str) -> dict[str, Any]:
-    return next(case for case in _DOCUMENT["tests"] if case["name"] == name)
+    found: dict[str, Any] = next(case for case in _DOCUMENT["tests"] if case["name"] == name)
+    return found
 
 
 def _chain_of(tmp_path: Path, lines: list[str]) -> Path:
