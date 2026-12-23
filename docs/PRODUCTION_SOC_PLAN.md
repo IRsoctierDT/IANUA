@@ -556,8 +556,8 @@ control rather than control.
   is left of it: the batch endpoint is not verified against a live Ollama server; the
   dashboard's Ollama status check is a deliberate, unrecorded health check to
   `127.0.0.1`; `dashboard/system_health.py` runs `ollama list`, whose client reads
-  `OLLAMA_HOST` itself; and whether a remote embedding host should need its own grant
-  (`llm:embed-remote`, as built) or share `llm:remote` is the owner's to confirm.
+  `OLLAMA_HOST` itself. A remote embedding host needs its own grant, `llm:embed-remote`,
+  and does not share `llm:remote`: the owner decided that on 2026-12-23.
 - **`cli/` is still in no quality gate** — not `packages.find.include`, not mypy, not
   coverage, not bandit. `tests/unit/test_gate_scope_parity.py` asserted the canonical
   set against each config surface but never asserted that every top-level directory
