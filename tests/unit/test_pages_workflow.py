@@ -170,7 +170,8 @@ def test_the_shipped_deploy_job_retries_once_and_fails_closed() -> None:
 
 
 def _step(job: Job, step_id: str) -> dict[str, Any]:
-    return next(s for s in job["steps"] if s.get("id") == step_id)
+    step: dict[str, Any] = next(s for s in job["steps"] if s.get("id") == step_id)
+    return step
 
 
 def _index(job: Job, step_id: str) -> int:
@@ -183,7 +184,10 @@ def _wait(job: Job) -> dict[str, Any]:
 
 
 def _upload(job: Job) -> dict[str, Any]:
-    return next(s for s in job["steps"] if str(s.get("uses", "")).startswith(_UPLOAD_ACTION))
+    step: dict[str, Any] = next(
+        s for s in job["steps"] if str(s.get("uses", "")).startswith(_UPLOAD_ACTION)
+    )
+    return step
 
 
 def _move_upload_last(job: Job) -> None:
