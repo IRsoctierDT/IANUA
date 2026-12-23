@@ -39,7 +39,7 @@ from agents.policies.injection_screen import (
 )
 from agents.policies.principal import Principal
 from agents.tools.guarded import ToolBlockedError, enforce
-from agents.tools.llm import ModelContext, ModelGateError, OllamaGenerator
+from agents.tools.llm import ModelContext, ModelGateError, OllamaEmbedder, OllamaGenerator
 from compliance.telemetry import (
     DEFAULT_MAP_PATH,
     SUPPORTED_MAP_VERSIONS,
@@ -693,7 +693,64 @@ def test_model_gate_decisions_from_the_real_writer_are_counted(tmp_path: Path) -
     for leaked in ("facts that must", "203.0.113.9", "alice", "qwen"):
         assert leaked not in dumped
     # A model record is attributed to its rule alone: no other rule counts or refuses it.
+    for rule_id in ("PEP-TOOL-GATE", "PEP-EXEC-APPROVAL", "PEP-EMBED-GATE", "PEP-PROMPT-INJECTION"):
+        assert stmts[rule_id].status is StatementStatus.NO_EVIDENCE, rule_id
+
+
+def _embed_call(audit: AuditLogger, engine: PolicyEngine, host: str | None = None) -> None:
+    """One embedding request through the real model gate; the transport sends nothing."""
+
+    def transport(url: str, body: dict[str, object], timeout: float) -> dict[str, object]:
+        return {"embeddings": [[0.5, 0.25]]}
+
+    context = ModelContext(engine=engine, audit=audit, principal=Principal("rag-cli", "alice"))
+    embedder = OllamaEmbedder(context=context, transport=transport)
+    if host is not None:
+        embedder.host = host  # swapped after construction, so the gate refuses at egress
+    with contextlib.suppress(ModelGateError):
+        embedder.embed(["corpus text that must not be recorded"])
+
+
+def test_embedding_decisions_are_counted_apart_from_text_generation(tmp_path: Path) -> None:
+    """The embedder's own rule counts its records, and the model rule counts none of them."""
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    _embed_call(audit, PolicyEngine())
+    _embed_call(audit, PolicyEngine())
+    _embed_call(audit, PolicyEngine())
+    _embed_call(audit, PolicyEngine(deny=["llm:embed"]))
+    _embed_call(audit, PolicyEngine(policy={"model_inference": "require_approval"}))
+    _embed_call(audit, PolicyEngine(), host="http://203.0.113.9:11434")
+    _model_call(audit, PolicyEngine())
+    stmts = _statements(tmp_path / "audit.log", key)
+    embed = stmts["PEP-EMBED-GATE"]
+    assert embed.status is StatementStatus.SUPPORTED, embed.reason
+    assert embed.counts is not None
+    assert (embed.counts.allowed, embed.counts.blocked, embed.counts.held) == (3, 2, 1)
+    assert embed.counts.observed == 0 and embed.detector is None
+    model = stmts["PEP-MODEL-GATE"]
+    assert model.counts is not None
+    assert (model.counts.allowed, model.counts.blocked, model.counts.held) == (1, 0, 0)
+    dumped = json.dumps(embed.to_dict()) + embed.render()
+    for leaked in ("corpus text", "203.0.113.9", "alice", "nomic"):
+        assert leaked not in dumped
     for rule_id in ("PEP-TOOL-GATE", "PEP-EXEC-APPROVAL", "PEP-PROMPT-INJECTION"):
+        assert stmts[rule_id].status is StatementStatus.NO_EVIDENCE, rule_id
+
+
+def test_an_embed_record_claiming_the_approval_actor_is_not_an_approval(tmp_path: Path) -> None:
+    """The approval rule's ``model:`` exclusion covers the embedder's action too."""
+    key = os.urandom(32)
+    audit = _writer(tmp_path / "audit.log", key)
+    audit.record(
+        actor="approval",
+        action="model:llm:embed",
+        action_class="containment",
+        decision="deny",
+        reason="r",
+    )
+    stmts = _statements(tmp_path / "audit.log", key)
+    for rule_id in ("PEP-EXEC-APPROVAL", "PEP-EMBED-GATE", "PEP-MODEL-GATE"):
         assert stmts[rule_id].status is StatementStatus.NO_EVIDENCE, rule_id
 
 
@@ -827,6 +884,7 @@ def test_the_shipped_map_loads_and_names_its_digest() -> None:
         "PEP-TOOL-GATE",
         "PEP-EXEC-APPROVAL",
         "PEP-MODEL-GATE",
+        "PEP-EMBED-GATE",
         "PEP-PROMPT-INJECTION",
     }
     assert re.fullmatch(r"[0-9a-f]{64}", evidence_map.digest)
@@ -841,7 +899,7 @@ def test_a_version_1_map_still_loads_and_reads_no_reasons() -> None:
         del rule["reason_grammar"]
     legacy = parse_evidence_map(json.dumps(raw).encode())
     assert legacy.version == 1
-    assert [r.reason_grammar for r in legacy.rules] == [None, None, None]
+    assert [r.reason_grammar for r in legacy.rules] == [None, None, None, None]
 
 
 # --------------------------------------------------------------- the period

@@ -12,10 +12,10 @@ raise :class:`ToolBlockedError`.
 The MCP tool surface (``mcp/server.py``) and the in-process tool adapters that call
 :func:`enforce` share this one implementation. **It is not the gate on a model
 call.** An earlier version of this docstring said every path to a model routes
-through here, and none did. Text generation is gated in its own transport
-(``agents/tools/llm.py::_send_gated``), which records under the ``model:`` action
-prefix and, unlike :func:`enforce`, refuses to run without an audit logger. The
-embedder (``rag/embeddings.py``) is gated by neither yet.
+through here, and none did. Text generation and embedding requests are gated in
+their own transport (``agents/tools/llm.py::_send_gated``), which records under the
+``model:`` action prefix and, unlike :func:`enforce`, refuses to run without an
+audit logger. ``rag/embeddings.py`` re-exports the embedder defined there.
 
 Staged rollout: pass ``report_only=True`` to record what *would* be blocked without
 raising — for observing a new policy in production before turning on enforcement.

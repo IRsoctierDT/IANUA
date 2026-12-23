@@ -97,11 +97,15 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
   `llm:generate`), writes an audit record (`action="model:llm:generate"`), and only
   then sends. See *Model inference* below.
 
+- ✅ **Embedding requests (`OllamaEmbedder`, in `agents/tools/llm.py` and re-exported
+  by `rag/embeddings.py`)** — the same function, under the label `llm:embed`, recorded
+  as `action="model:llm:embed"`. See *Model inference* below.
+
 ## Model inference (`model_inference`)
 
 | | |
 |---|---|
-| **Purpose** | Put a policy decision and an audit record behind every call to a text-generation model |
+| **Purpose** | Put a policy decision and an audit record behind every request to a text-generation or embedding model server |
 | **Risk level** | Low — the class ships as `allow`; the gate adds a refusal path and a record, not a new capability |
 | **Skill level required** | Operator: edit one line of the policy bundle to stop model calls |
 | **Deployment complexity** | Low — callers pass a `ModelContext`; no new dependency |
@@ -109,9 +113,13 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
 - **Shipped answer: `allow`.** Like `collection`, this makes the class a **kill switch
   plus an audit trail**, not a restriction (owner decision, 2026-12-06). What restricts a
   model call is its destination.
-- **To stop every model call:** add `"llm:generate"` to the bundle's `deny` list, or set
-  `"model_inference": "require_approval"` (or `"deny"`) under `policy`. The report's AI
-  narrative then says the call was withheld, and the rest of the report is unchanged.
+- **To stop text generation:** add `"llm:generate"` to the bundle's `deny` list. The
+  report's AI narrative then says the call was withheld, and the rest of the report is
+  unchanged.
+- **To stop embeddings:** add `"llm:embed"` to the `deny` list. `scripts/rag_cli.py`
+  exits with an error, and a semantic `KnowledgeBaseAgent` answers from lexical scoring.
+- **To stop both:** set `"model_inference": "require_approval"` (or `"deny"`) under
+  `policy`. Neither label stops the dashboard's status check (see the residuals).
 - **Destination.** `OLLAMA_HOST` / `LLAMACPP_HOST` must be an http(s) URL naming an **IP
   literal**. `127.0.0.1` and `::1` are allowed. A hostname, `localhost` included, is
   refused: use `http://127.0.0.1:11434`. A refused setting is named in the report's AI
@@ -119,7 +127,11 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
 - **A model host that is not loopback** needs two edits, and neither alone is enough:
   an entry in `agents/policies/egress.json`, and `"llm:remote"` in the bundle's `allow`
   list (an `external_network` grant). Both ship empty. That sends prompts built from
-  telemetry off the node, so it is an owner decision (AGENTS.md §5.1).
+  telemetry off the node, so it is an owner decision (AGENTS.md §5.1). An **embedding**
+  host that is not loopback needs its own grant, `"llm:embed-remote"`, beside the
+  `egress.json` entry; `"llm:remote"` does not cover it. The embedder's host is a
+  constructor argument that defaults to `http://127.0.0.1:11434`; it does not read
+  `OLLAMA_HOST`.
 - **Context is required.** A generator is built with a frozen `ModelContext` (policy
   engine, `AuditLogger`, `Principal`). There is no `audit=None` form, unlike
   `guarded.enforce`. With no context, a decision other than `allow`, or a record that
@@ -130,16 +142,31 @@ Zero runtime cost beyond local file I/O; pure standard library, no external serv
   It never holds the prompt, the response, a digest of either, or their lengths. A
   refused destination is recorded as `deny` with `gate=destination`; a non-loopback host
   with no `llm:remote` grant is recorded as `require_approval` with `gate=egress`.
+  An embedding record has the same shape with `endpoint=/api/embed`, and holds no
+  embedding input, vector, digest, length or count.
+- **Embedding requests are batched.** One request carries up to 8 texts and writes one
+  record, so embedding *n* texts writes `ceil(n / 8)` records. Measured: the shipped
+  42-chunk knowledge base writes 6 records (2.7 KB) per ingest and per semantic query;
+  5,000 chunks write 625 (277 KB). A record per text would have been 5,000 records and
+  2.2 MB, and the cost of each record grows with the length of the chain.
 - **Callers.** `cli/run_incident.py` and `cli/batch_run_incidents.py` take `--caller`,
   `--audit` (default `data/agents/audit.log`) and `--policy`; the KB-answer scripts take
-  `--caller` and `--policy` and reuse `--audit`; the dashboard records the signed-in
-  identity. A caller is explicit or absent, never read from the environment.
+  `--caller` and `--policy` and reuse `--audit`; `scripts/rag_cli.py` takes `--caller`,
+  `--audit` (default `data/rag/screen_audit.log`) and `--policy`, and with `--offline`
+  calls no model and writes nothing; `KnowledgeBaseAgent(mode="semantic")` takes
+  `model_context=`; the dashboard records the signed-in identity. A caller is explicit
+  or absent, never read from the environment.
 
 | Residual | Detail |
 |---|---|
 | No report-only mode | A re-gated class blocks at once; there is no staged rollout flag |
 | A record is a decision, not delivery | It is written before the request, so it does not show that the server answered |
-| The embedder is not gated | `rag/embeddings.py` still uses its own host allow-list (which includes `localhost`) and records nothing; a later phase |
+| The batch endpoint is not verified against a live server | `/api/embed` request and response shapes follow Ollama's documentation; tests use a stub. A server without that endpoint returns an error and nothing is embedded |
+| A semantic KB query writes as many records as an ingest | It re-embeds the whole corpus each time: `ceil((chunks + 1) / 8)` records per query |
+| The dashboard's Ollama status check is not gated | `dashboard/ollama_service.py` sends a fixed `GET` to `127.0.0.1:11434`, with no model input and no body read, on every page rerun; it is not recorded, and no deny-list label stops it or the one-time `ollama serve` start |
+| `ollama list` is outside the gate | `dashboard/system_health.py` runs the `ollama` binary, whose own client reads `OLLAMA_HOST` from the environment |
+| In-process embedding models are outside the gate | The Qdrant scripts and the dashboard's KB search use `sentence-transformers` in-process; no model server is called |
+| `data/rag/screen_audit.log` is not in the backup set | `scripts/rag_cli.py` and the KB-answer scripts record there by default |
 | An injected `transport` is trusted | It is the test seam; the gate decides and records, then calls whatever it was given |
 | The dashboard caller is as strong as its sign-in | The signed-in identity is recorded; a passkey or hardware-key factor is a separate, owner-directed change to the dashboard's sign-in |
 | `data/agents/audit.log` is not in the backup set | `scripts/run_backup.py` names its chains explicitly and this one is new |

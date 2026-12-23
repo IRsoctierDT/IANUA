@@ -213,6 +213,31 @@ All notable changes to this project. Versions correspond to git tags.
   2 (pfSense adapter, dry-run) and 3 (live) each owe.
 
 ### Changed
+- **Embedding requests now pass the model gate, under their own label (`llm:embed`).**
+  `OllamaEmbedder` is built with a `ModelContext` (policy, audit chain, explicit caller),
+  like the text generators, and cannot be built without one. Each request is decided under
+  class `model_inference`, label `llm:embed`, and recorded as `model:llm:embed` before it
+  is sent; with no context, a decision other than `allow`, or a record that cannot be
+  written, nothing is sent. The record never holds the embedding input, a vector, a digest,
+  a length or a count. **To stop embeddings only**, add `"llm:embed"` to the policy bundle's
+  `deny` list; `"llm:generate"` still stops text generation only, and re-gating the class
+  stops both. Counted separately by a new evidence rule, `PEP-EMBED-GATE`.
+  **What you must change:** code that builds `OllamaEmbedder()` must pass `context=`;
+  the `allowed_hosts` argument is gone and a host named `localhost` is refused (use
+  `127.0.0.1`); `KnowledgeBaseAgent(mode="semantic")` needs `model_context=` or an
+  `embedder=`; `scripts/rag_cli.py` gained `--caller`, `--audit` (default
+  `data/rag/screen_audit.log`) and `--policy`, all optional. A host that is not loopback
+  needs an `agents/policies/egress.json` entry and `"llm:embed-remote"` in the bundle's
+  `allow` list; both ship empty. Requests go to Ollama's batch endpoint, `/api/embed`,
+  eight texts at a time, so an ingest of the shipped knowledge base writes 6 audit
+  records. This was not checked against a running Ollama server; a server too old to
+  have that endpoint returns an error and nothing is embedded. Errors from the model
+  transport now begin "model request failed" where they began "generation request
+  failed". See `docs/POLICY_AND_AUDIT.md`, *Model inference*.
+- **The dashboard's Ollama status check dials `127.0.0.1` directly.** It named
+  `localhost` and went through the system proxy settings if any were set. It now ignores
+  proxies, follows no redirect and reads no response body. It is a status check and is
+  not written to the audit log. It checks port 11434 only, as before.
 - **OpenSSF Scorecard runs only when dispatched by hand while the repository is private, by
   owner decision.** Every automatic run since the repository went private failed before
   analysis, and a private repository owned by a user account cannot receive its Code scanning

@@ -548,9 +548,16 @@ control rather than control.
 
 **What remains open.**
 
-- **The embedder.** `rag/embeddings.py` calls a local model server with its own host
-  allow-list, no policy decision and no record. It joins this gate in a later phase
-  (owner decision 4).
+- **The embedder: closed on 2026-12-23** (DESIGN.md §11). `OllamaEmbedder` now lives in
+  `agents/tools/llm.py` and every request passes `_send_gated` under its own label,
+  `llm:embed`, with the same destination rule, proxy bypass and redirect refusal as text
+  generation. Requests are batched eight texts at a time, so the shipped knowledge base
+  writes 6 audit records per ingest. `tests/security/test_embed_gate.py` holds it. What
+  is left of it: the batch endpoint is not verified against a live Ollama server; the
+  dashboard's Ollama status check is a deliberate, unrecorded health check to
+  `127.0.0.1`; `dashboard/system_health.py` runs `ollama list`, whose client reads
+  `OLLAMA_HOST` itself; and whether a remote embedding host should need its own grant
+  (`llm:embed-remote`, as built) or share `llm:remote` is the owner's to confirm.
 - **`cli/` is still in no quality gate** — not `packages.find.include`, not mypy, not
   coverage, not bandit. `tests/unit/test_gate_scope_parity.py` asserted the canonical
   set against each config surface but never asserted that every top-level directory

@@ -14,8 +14,15 @@ Two retrieval modes (DESIGN.md §5):
   ("security") instead of tying with them. No network, fully reproducible,
   CI-safe. This is what the agent pipeline uses.
 - **semantic** — embeds the query and corpus chunks via the local ``OllamaEmbedder``
-  (loopback-only, fail-closed) and ranks by cosine similarity. If Ollama is
-  unreachable it **falls back to lexical**, so callers never break.
+  and ranks by cosine similarity. The embedder is behind the model gate
+  (``agents/tools/llm.py``): the caller passes a ``model_context`` (policy engine,
+  audit chain, explicit principal), every request is decided under class
+  ``model_inference``, label ``llm:embed``, and recorded before it is sent. An agent
+  built in this mode with neither an ``embedder`` nor a ``model_context`` is refused
+  at construction. If Ollama is unreachable, or the policy does not allow the
+  request, retrieval **falls back to lexical**, so callers never break. The whole
+  corpus is re-embedded on every query: ``ceil((chunks + 1) / 8)`` requests and
+  audit records each time.
 
 Other guarantees:
 - **Trusted, confined corpus.** Documents are loaded through ``rag.ingest.ingest()``,
@@ -35,7 +42,7 @@ from typing import Any, Literal
 
 from agents.tools.validation import ValidationError
 from rag.citations import Citation, build_citations, verify_citation
-from rag.embeddings import OllamaEmbedder
+from rag.embeddings import ModelContext, OllamaEmbedder
 from rag.ingest import Chunk, Embedder, ingest, read_documents
 from rag.retrieve import _cosine
 
@@ -99,12 +106,40 @@ class KnowledgeBaseAgent:
         snippet_chars: int = 160,
         mode: RetrievalMode = "lexical",
         embedder: Embedder | None = None,
+        model_context: ModelContext | None = None,
     ) -> None:
+        """Build the agent.
+
+        ``model_context`` is what a semantic-mode agent's ``OllamaEmbedder`` is
+        decided and recorded under. Lexical mode calls no model and needs none.
+        Semantic mode with neither an injected ``embedder`` nor a ``model_context``
+        raises ``ValidationError``: it could only ever fall back to lexical, and
+        would do so without saying why.
+        """
+        if model_context is not None and not isinstance(model_context, ModelContext):
+            raise ValidationError("model_context must be a ModelContext")
+        if mode == "semantic" and embedder is None and model_context is None:
+            raise ValidationError(
+                "semantic mode needs an embedder or a model_context (policy, audit, principal)"
+            )
         self.kb_root = Path(kb_root)
         self.snippet_chars = snippet_chars
         self.mode = mode
+        self.model_context = model_context
         # Injectable for tests; constructed lazily for semantic mode otherwise.
         self.embedder = embedder
+
+    def _embedder(self) -> Embedder:
+        """The injected embedder, or a gated ``OllamaEmbedder`` under ``model_context``.
+
+        The attributes are plain and can be reassigned, so the context is checked
+        again here: with none, this raises ``ValidationError`` and nothing is sent.
+        """
+        if self.embedder is not None:
+            return self.embedder
+        if self.model_context is None:
+            raise ValidationError("semantic retrieval has no model context; nothing was sent")
+        return OllamaEmbedder(context=self.model_context)
 
     def retrieve(self, query: str, k: int = 3) -> list[KnowledgeReference]:
         """Return the top-``k`` knowledge-base documents most relevant to ``query``.
@@ -134,7 +169,7 @@ class KnowledgeBaseAgent:
                 scores = self._semantic_scores(query, chunks)
                 return self._aggregate(scores, openings, k)
             except ValidationError:
-                # Ollama unreachable / fails closed -> graceful lexical fallback.
+                # Ollama unreachable, or the model gate refused -> lexical fallback.
                 pass
 
         return self._aggregate(self._lexical_scores(query, chunks), openings, k)
@@ -196,7 +231,7 @@ class KnowledgeBaseAgent:
 
     def _semantic_scores(self, query: str, chunks: list[Chunk]) -> dict[str, float]:
         """Best per-source cosine similarity using the local embedder."""
-        embedder = self.embedder or OllamaEmbedder()
+        embedder = self._embedder()
         vectors = embedder.embed([query, *(c.text for c in chunks)])
         query_vec = vectors[0]
         best: dict[str, float] = {}
@@ -295,7 +330,7 @@ class KnowledgeBaseAgent:
         """Per-chunk relevance scores (semantic with lexical fallback)."""
         if self.mode == "semantic":
             try:
-                embedder = self.embedder or OllamaEmbedder()
+                embedder = self._embedder()
                 vectors = embedder.embed([query, *(c.text for c in chunks)])
                 query_vec = vectors[0]
                 return [
@@ -303,7 +338,7 @@ class KnowledgeBaseAgent:
                     for chunk, vec in zip(chunks, vectors[1:], strict=True)
                 ]
             except ValidationError:
-                pass  # Ollama unreachable -> graceful lexical fallback
+                pass  # Ollama unreachable, or the model gate refused -> lexical fallback
         query_terms = _tokenize(query)
         if not query_terms:
             return [(chunk, 0.0) for chunk in chunks]

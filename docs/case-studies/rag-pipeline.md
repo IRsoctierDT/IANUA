@@ -103,7 +103,8 @@ text)` — the unit of provenance.
 ### 4.3 Pluggable embedding
 
 `embed_chunks()` attaches a vector to each chunk via an injected `Embedder`. In the default
-build that's `OllamaEmbedder`, which enforces a loopback host allow-list, a bounded timeout,
+build that's `OllamaEmbedder`, which sits behind the model gate (a policy decision and an
+audit record before every request, to a fixed loopback address), has a bounded timeout,
 and **fails closed** on any error (never a silent zero vector). With `--offline`, the CLI
 swaps in `_OfflineEmbedder`, a deterministic bag-of-characters embedder that needs no network.
 
@@ -145,6 +146,8 @@ python -m scripts.rag_cli --corpus ./knowledge-base --query "zero trust segmenta
 ```
 
 — runs the identical pipeline through a local embedding model; only the embedder changes.
+That run records each embedding request to an audit chain (`--audit`, with `--caller`
+naming who it is for); the offline run calls no model and records nothing.
 
 > The offline embedder is deterministic, not semantically rich — it exists to exercise the
 > full pipeline in CI and air-gapped runs. Semantic relevance comes from the local model.
@@ -157,7 +160,7 @@ python -m scripts.rag_cli --corpus ./knowledge-base --query "zero trust segmenta
 |---|---|---|
 | Path traversal / symlink escape during ingest | Read outside the corpus | `resolve_within` confinement + symlink refusal + extension allow-list |
 | Silent embedding failure returns a bad vector | Wrong or empty retrieval | `OllamaEmbedder` fails closed; mismatched vector counts raise |
-| Unbounded network egress via the embedder | Data exfiltration / dependency on a remote service | Loopback-only host allow-list; `--offline` needs no network at all |
+| Unbounded network egress via the embedder | Data exfiltration / dependency on a remote service | Fixed loopback destination behind the model gate (policy decision, audit record, no proxy, no redirect); `--offline` needs no network at all |
 | Oversized or binary files break ingestion | Crash / memory blowup | Size cap (5 MB) + strict UTF-8 decode + suffix allow-list |
 | Results without provenance | Unciteable, unauditable retrieval | Every chunk carries `source` + `index`; the CLI prints both |
 

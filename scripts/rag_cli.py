@@ -3,10 +3,18 @@
 
 """rag_cli — one-command RAG pipeline: ingest -> embed -> query.
 
-Ties the rag/ modules together behind a small argparse CLI. Secure-by-default:
-embeddings go through OllamaEmbedder (loopback-only egress, fail closed). With
---offline, a deterministic local embedder is used so the pipeline runs with no
-network at all (useful for tests, demos, and air-gapped labs).
+Ties the rag/ modules together behind a small argparse CLI. Embeddings go through
+``OllamaEmbedder``, which is behind the model gate: every request is decided by the
+policy bundle at ``--policy`` (class ``model_inference``, label ``llm:embed``) and
+recorded to the audit chain at ``--audit`` before it is sent, and if either cannot
+happen nothing is sent. The model host is the embedder's fixed loopback default,
+not an option and not an environment variable. ``--caller``
+names who the run is for; it is explicit or absent, never read from the environment.
+No corpus text and no query reaches the audit chain.
+
+With --offline, a deterministic local embedder is used so the pipeline runs with no
+network at all (useful for tests, demos, and air-gapped labs). An offline run calls
+no model, so it builds no policy context and writes no audit record.
 
 Examples
 --------
@@ -24,10 +32,18 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from agents.policies.bundle import DEFAULT_BUNDLE_PATH
+from agents.policies.principal import Principal
 from agents.tools.validation import ValidationError
-from rag.embeddings import OllamaEmbedder
+from rag.embeddings import ModelContext, OllamaEmbedder
 from rag.ingest import Embedder, embed_chunks, ingest
 from rag.retrieve import InMemoryVectorStore
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+#: Gitignored lab data (AGENTS.md section 4): the chain the KB-answer scripts already
+#: write their screen and model-gate records to. Override with --audit.
+DEFAULT_AUDIT = REPO_ROOT / "data" / "rag" / "screen_audit.log"
+COMPONENT = "rag-cli"
 
 
 class _OfflineEmbedder:
@@ -49,9 +65,21 @@ class _OfflineEmbedder:
         return vectors
 
 
-def build_index(corpus: Path, *, offline: bool, model: str) -> tuple[InMemoryVectorStore, Embedder]:
-    """Ingest + embed a corpus into an in-memory vector store."""
-    embedder: Embedder = _OfflineEmbedder() if offline else OllamaEmbedder(model=model)
+def build_index(
+    corpus: Path, *, offline: bool, model: str, context: ModelContext | None = None
+) -> tuple[InMemoryVectorStore, Embedder]:
+    """Ingest + embed a corpus into an in-memory vector store.
+
+    ``context`` is required unless ``offline`` is set: without one this raises
+    ``ValidationError`` before any embedder is built, so no request is sent.
+    """
+    embedder: Embedder
+    if offline:
+        embedder = _OfflineEmbedder()
+    elif context is None:
+        raise ValidationError("an Ollama embedding run needs a model context; nothing was sent")
+    else:
+        embedder = OllamaEmbedder(context=context, model=model)
     store = InMemoryVectorStore()
     pairs = embed_chunks(ingest(corpus), embedder)
     for chunk, vector in pairs:
@@ -81,12 +109,40 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--offline", action="store_true", help="Use the offline embedder (no Ollama/network)."
     )
+    parser.add_argument(
+        "--audit",
+        type=Path,
+        default=DEFAULT_AUDIT,
+        help="audit chain for the model gate's decisions (not used with --offline)",
+    )
+    parser.add_argument(
+        "--policy",
+        type=Path,
+        default=DEFAULT_BUNDLE_PATH,
+        help="policy bundle that decides each embedding request (class model_inference)",
+    )
+    parser.add_argument(
+        "--caller",
+        default=None,
+        help="who this run is for, recorded in the audit chain (explicit or absent)",
+    )
     args = parser.parse_args(argv)
 
     try:
-        store, embedder = build_index(args.corpus, offline=args.offline, model=args.model)
+        context: ModelContext | None = None
+        if not args.offline:
+            # Principal raises a ValueError (PrincipalError) on a caller that is not
+            # audit-safe; ModelContext.open raises ModelGateError, a ValidationError.
+            context = ModelContext.open(
+                principal=Principal(COMPONENT, args.caller),
+                audit_path=args.audit,
+                policy_path=args.policy,
+            )
+        store, embedder = build_index(
+            args.corpus, offline=args.offline, model=args.model, context=context
+        )
         results = run_query(store, embedder, args.query, args.k)
-    except ValidationError as exc:
+    except (ValidationError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
