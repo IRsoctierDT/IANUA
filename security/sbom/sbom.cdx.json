@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:a18ef172-c8d4-5462-96a7-9e1c55e7d0bf",
+  "serialNumber": "urn:uuid:df942b64-47ac-5354-a314-222b786558cb",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-21T08:45:40Z",
+    "timestamp": "2026-12-23T21:20:41Z",
     "tools": {
       "components": [
         {
@@ -147,11 +147,11 @@
       "purl": "pkg:pypi/charset-normalizer@3.4.7"
     },
     {
-      "bom-ref": "pkg:pypi/click@8.4.1",
+      "bom-ref": "pkg:pypi/click@8.5.1",
       "name": "click",
       "type": "library",
-      "version": "8.4.1",
-      "purl": "pkg:pypi/click@8.4.1"
+      "version": "8.5.1",
+      "purl": "pkg:pypi/click@8.5.1"
     },
     {
       "bom-ref": "pkg:pypi/coverage@7.14.3",
@@ -252,11 +252,11 @@
       "purl": "pkg:pypi/h2@4.4.1"
     },
     {
-      "bom-ref": "pkg:pypi/hf-xet@1.5.1",
+      "bom-ref": "pkg:pypi/hf-xet@1.8.2",
       "name": "hf-xet",
       "type": "library",
-      "version": "1.5.1",
-      "purl": "pkg:pypi/hf-xet@1.5.1"
+      "version": "1.8.2",
+      "purl": "pkg:pypi/hf-xet@1.8.2"
     },
     {
       "bom-ref": "pkg:pypi/hpack@4.2.0",
@@ -266,11 +266,25 @@
       "purl": "pkg:pypi/hpack@4.2.0"
     },
     {
+      "bom-ref": "pkg:pypi/httpcore2@2.18.2",
+      "name": "httpcore2",
+      "type": "library",
+      "version": "2.18.2",
+      "purl": "pkg:pypi/httpcore2@2.18.2"
+    },
+    {
       "bom-ref": "pkg:pypi/httpcore@1.0.9",
       "name": "httpcore",
       "type": "library",
       "version": "1.0.9",
       "purl": "pkg:pypi/httpcore@1.0.9"
+    },
+    {
+      "bom-ref": "pkg:pypi/httpx2@2.18.2",
+      "name": "httpx2",
+      "type": "library",
+      "version": "2.18.2",
+      "purl": "pkg:pypi/httpx2@2.18.2"
     },
     {
       "bom-ref": "pkg:pypi/httpx@0.28.1",
@@ -280,11 +294,11 @@
       "purl": "pkg:pypi/httpx@0.28.1"
     },
     {
-      "bom-ref": "pkg:pypi/huggingface-hub@1.20.1",
+      "bom-ref": "pkg:pypi/huggingface-hub@2.8.0",
       "name": "huggingface-hub",
       "type": "library",
-      "version": "1.20.1",
-      "purl": "pkg:pypi/huggingface-hub@1.20.1"
+      "version": "2.8.0",
+      "purl": "pkg:pypi/huggingface-hub@2.8.0"
     },
     {
       "bom-ref": "pkg:pypi/hyperframe@6.1.0",
@@ -362,6 +376,13 @@
       "type": "library",
       "version": "4.26.0",
       "purl": "pkg:pypi/jsonschema@4.26.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/kernels@0.19.3",
+      "name": "kernels",
+      "type": "library",
+      "version": "0.19.3",
+      "purl": "pkg:pypi/kernels@0.19.3"
     },
     {
       "bom-ref": "pkg:pypi/librt@0.16.0",
@@ -910,11 +931,11 @@
       "purl": "pkg:pypi/threadpoolctl@3.6.0"
     },
     {
-      "bom-ref": "pkg:pypi/tokenizers@0.22.2",
+      "bom-ref": "pkg:pypi/tokenizers@0.23.3",
       "name": "tokenizers",
       "type": "library",
-      "version": "0.22.2",
-      "purl": "pkg:pypi/tokenizers@0.22.2"
+      "version": "0.23.3",
+      "purl": "pkg:pypi/tokenizers@0.23.3"
     },
     {
       "bom-ref": "pkg:pypi/tomli-w@1.2.0",
@@ -931,6 +952,13 @@
       "purl": "pkg:pypi/tomli@2.4.1"
     },
     {
+      "bom-ref": "pkg:pypi/tomlkit@0.15.3",
+      "name": "tomlkit",
+      "type": "library",
+      "version": "0.15.3",
+      "purl": "pkg:pypi/tomlkit@0.15.3"
+    },
+    {
       "bom-ref": "pkg:pypi/torch@2.13.0",
       "name": "torch",
       "type": "library",
@@ -945,11 +973,11 @@
       "purl": "pkg:pypi/tqdm@4.68.3"
     },
     {
-      "bom-ref": "pkg:pypi/transformers@5.12.1",
+      "bom-ref": "pkg:pypi/transformers@5.25.0",
       "name": "transformers",
       "type": "library",
-      "version": "5.12.1",
-      "purl": "pkg:pypi/transformers@5.12.1"
+      "version": "5.25.0",
+      "purl": "pkg:pypi/transformers@5.25.0"
     },
     {
       "bom-ref": "pkg:pypi/triton@3.7.1",
@@ -957,6 +985,13 @@
       "type": "library",
       "version": "3.7.1",
       "purl": "pkg:pypi/triton@3.7.1"
+    },
+    {
+      "bom-ref": "pkg:pypi/truststore@0.10.5",
+      "name": "truststore",
+      "type": "library",
+      "version": "0.10.5",
+      "purl": "pkg:pypi/truststore@0.10.5"
     },
     {
       "bom-ref": "pkg:pypi/typer@0.25.1",
@@ -1013,6 +1048,19 @@
       "type": "library",
       "version": "16.0",
       "purl": "pkg:pypi/websockets@16.0"
+    }
+  ],
+  "vulnerabilities": [
+    {
+      "affects": [
+        {
+          "ref": "pkg:pypi/pillow@13.0.0"
+        }
+      ],
+      "bom-ref": "BomRef.3803464668269435.3603471975958069",
+      "description": "### Summary ImageMath's integer divide and modulo operators guard against a zero divisor but not against `INT32_MIN` divided by `-1`, which overflows and raises a hardware divide exception. A mode-`I` image carrying `INT32_MIN` is obtainable from a crafted TIFF, so an application that runs an ImageMath divide or modulo against a `-1` operand can be crashed.  ### Details The macros check only `v2 != 0`:  - `src/_imagingmath.c:86` for `DIV_I` - `src/_imagingmath.c:89` for `MOD_I` - `src/_imagingmath.c:125-126` instantiate them over `INT32`  `INT32_MIN % -1` and `INT32_MIN / -1` overflow and trap. Mode `I` (signed 32-bit) comes from a TIFF with `SampleFormat=2` and `BitsPerSample=32`:  - `src/PIL/TiffImagePlugin.py:198`  ### PoC ```python from PIL import Image, ImageMath  # Mode \"I\" holds signed 32-bit pixels and is producible from a crafted TIFF. a = Image.new(\"I\", (1, 1)); a.putpixel((0, 0), -2147483648)   # INT32_MIN b = Image.new(\"I\", (1, 1)); b.putpixel((0, 0), -1) ImageMath.lambda_eval(lambda args: args[\"a\"] % args[\"b\"], a=a, b=b) ```  Run it: ``` $ python 06_poc.py Floating point exception (core dumped) ```  Observed on a source build of commit `3e2ab96`.  Under AddressSanitizer: ``` ==ERROR: AddressSanitizer: FPE on unknown address (pc ... in mod_I)     #0 mod_I    src/_imagingmath.c:126     #1 _binop   src/_imagingmath.c:247 SUMMARY: AddressSanitizer: FPE src/_imagingmath.c:126 in mod_I ``` Line 126 is the `BINOP(mod_I, MOD_I, INT32)` instantiation of the `MOD_I` macro from line 89.  ### Impact CWE-190 leading to SIGFPE. Any application that performs an ImageMath divide or modulo with a `-1` operand on pixels from an untrusted mode-`I` image is crashed.",
+      "id": "CVE-2026-137940",
+      "recommendation": "Upgrade"
     }
   ]
 }

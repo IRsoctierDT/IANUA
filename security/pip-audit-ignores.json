@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ignores": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "version": "13.0.0",
+      "added": "2026-12-23",
+      "expires": "2027-01-22",
+      "approved_by": "owner, 2026-12-23",
+      "reason": "No patched Pillow release exists. The advisory is a hardware exception from ImageMath integer division and modulo, and no module in this repository or in any locked dependency other than Pillow itself references ImageMath.",
+      "guard": "ImageMath",
+      "remove_when": "A patched Pillow release is published: bump the lock and delete this entry."
+    }
+  ]
+}

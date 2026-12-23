@@ -186,7 +186,13 @@ jobs:
         # lock directly with no resolver, so it is platform-independent and
         # deterministic: a non-zero exit means a NEW advisory landed against a
         # pinned dependency -> block the merge.
-        run: pip-audit --disable-pip -r security/sbom/requirements.lock
+        #
+        # Run through scripts/pip_audit_gate.py, which adds one --ignore-vuln
+        # per entry in security/pip-audit-ignores.json and nothing else. An
+        # entry is dated, pinned to one package version and tied to a
+        # reachability guard; expired, stale or malformed, it fails this step
+        # (exit 2) rather than being honoured or skipped.
+        run: python scripts/pip_audit_gate.py
       - name: Generate SBOM (CycloneDX)
         # Regenerate from the same lock for a reproducible SBOM. pip-audit exits
         # non-zero when advisories exist; the SBOM is still written and the gate
