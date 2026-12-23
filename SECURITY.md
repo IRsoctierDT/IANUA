@@ -61,6 +61,8 @@ Critical findings (CVSS ≥ 9.0) will be prioritized for an expedited patch.
 
 - **SAST**: `bandit` on every push/PR; **CodeQL** analysis on the repository
 - **SCA**: `pip-audit` scans the pinned dependency closure on every CI run;
+  an advisory is accepted only as a dated, version-pinned entry in
+  `security/pip-audit-ignores.json`, which expires within 30 days;
   Dependabot proposes updates (security updates are never grouped)
 - **Supply chain**: CycloneDX **SBOM** + exported hash-pinned locks derived from
   `uv.lock`, verified in-sync by read-only CI drift gates; every `pip install` in

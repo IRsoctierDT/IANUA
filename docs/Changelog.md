@@ -5,6 +5,16 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **An accepted `pip-audit` advisory is now a dated entry in a committed file, not a flag.**
+  `scripts/pip_audit_gate.py` runs the Security job's audit and the daily scan, adding one
+  `--ignore-vuln` per entry in `security/pip-audit-ignores.json`. An entry names one advisory
+  on one package version, expires within 30 days, and carries a guard string that must not
+  appear in any tracked Python file. Expired, stale or malformed, it fails the gate. The first
+  entry is Pillow 13.0.0 / CVE-2026-137940 (no patched release; nothing here uses `ImageMath`),
+  until 2027-01-22.
+- **`transformers` 5.12.1 → 5.25.0** for CVE-2026-145808. The bump raises `huggingface-hub`
+  to 2.8.0 and `tokenizers` to 0.23.3, and adds six transitive packages to the lock:
+  `kernels`, `tomlkit`, `httpx2`, `httpcore2`, `httpx2-jsfetch` and `truststore`.
 - **`.gitignore` now excludes JetBrains `.idea/` project state**, which is per-machine and
   records local paths.
 - **A stalled audit writer now shows up in the SLI report and on the dashboard.** A writer
