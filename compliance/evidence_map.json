@@ -114,6 +114,40 @@
       ]
     },
     {
+      "id": "PEP-EMBED-GATE",
+      "title": "Policy gate on embedding model requests",
+      "enforcement_point": "agents/tools/llm.py::_send_gated",
+      "match": {
+        "actor": {"any": true},
+        "action": {"exact": ["model:llm:embed"]},
+        "action_class": {"exact": ["model_inference"]}
+      },
+      "report_only_actor_suffix": null,
+      "reason_grammar": null,
+      "outcomes": {
+        "allow": "allowed",
+        "deny": "blocked",
+        "require_approval": "held"
+      },
+      "framework_refs": [
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MEASURE 2.4",
+          "rationale": "Every request to an embedding model server is decided and recorded before it is sent, allowed and refused alike, so the platform's use of the model is monitored while it runs rather than sampled. One record covers one request, which carries a bounded batch of inputs; the record carries no input text, vector or count."
+        },
+        {
+          "framework": "NIST AI RMF 1.0",
+          "reference": "MANAGE 2.4",
+          "rationale": "A blocked or held decision shows that the documented mechanism for disengaging the embedding model, a deny-list label of its own or a re-gated class in the committed policy bundle, stopped requests when an operator used it."
+        },
+        {
+          "framework": "NIST CSF 2.0",
+          "reference": "PR.AA-05",
+          "rationale": "An embedding request proceeds only under a committed policy and only to a loopback address or a declared lab host, and each request is attributed to a named principal, which is access to the model defined in policy and enforced per request."
+        }
+      ]
+    },
+    {
       "id": "PEP-PROMPT-INJECTION",
       "title": "Prompt-injection screen on untrusted model input",
       "enforcement_point": "agents/policies/injection_screen.py::screen",

@@ -346,12 +346,14 @@ class PolicyEngine:
                 "boundary 14)."
             )
         elif decision == "allow" and action_class == "model_inference":
-            # Not "read-only/benign" either: the prompt is built from untrusted
-            # text and leaves the process, even if only for loopback.
+            # Not "read-only/benign" either: the prompt or embedding input is
+            # built from untrusted text and leaves the process, even if only for
+            # loopback.
             reason = (
-                "Model inference — a prompt sent to a loopback or declared lab "
-                "model server, auto-allowed so the narrative can run unattended "
-                "and audited per call (AGENTS.md §5, DESIGN.md §11 2026-12-06)."
+                "Model inference — a prompt or embedding input sent to a loopback "
+                "or declared lab model server, auto-allowed so the narrative and "
+                "retrieval can run unattended and audited per request (AGENTS.md "
+                "§5, DESIGN.md §11 2026-12-06 and 2026-12-23)."
             )
         elif decision == "allow" and action_class == "containment":
             reason = (
