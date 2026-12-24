@@ -855,11 +855,17 @@ committed allow-list" **for this path only**, for the reason in the second bulle
   a real departure.** Phase 1 and stage 7 both said "committed allow-list". The owner
   chose a gitignored `data/egress.local.json` plus `data/pfsense.local.json`, because the
   repository was public at the time and this section lists internal addresses as
-  sensitive. **The decision still holds now that the repository is private** (since
-  2026-11-21), because private is not confidential: every collaborator, CI token,
-  installed integration and clone can still read it, and it can be made public again,
-  which publishes its whole history. So internal addresses stay out of it whatever its
-  visibility, and going private is not a reason to commit them. **The
+  sensitive. **The decision holds whatever the repository's visibility, and the visibility
+  has since changed twice.** It was made private on 2026-11-21 and is **public again**:
+  measured on 2026-12-24, the GitHub API reports `visibility: public` and an anonymous
+  request reads it. The change is bracketed by `ci.yml`'s attestation steps, which skip on
+  a private repository: skipped on `main` on 2026-12-15, run on 2026-12-23. An earlier
+  version of this bullet said "now that the repository is private", which the tree went on
+  asserting after it stopped being true. Private was never confidential — every
+  collaborator, CI token, installed integration and clone could read it — and it could be
+  made public again, which publishes its whole history; that is what has now happened. So
+  internal addresses stay out of it whatever its visibility, and a private spell is not a
+  reason to commit them. **The
   cost:** a change of destination is not reviewed in a diff. **What bounds it:** the
   address must match in both files and pass the egress validator; the TLS pin means a
   redirected address must still present the one pinned certificate; and the committed
