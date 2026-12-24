@@ -10,12 +10,19 @@ All notable changes to this project. Versions correspond to git tags.
   steps, which skip on a private repository, were skipped on `main` on 2026-12-15 and ran on
   2026-12-23, so it changed between those dates. §5 (stage 8, phase 3) now records both
   changes of visibility; its conclusion is unchanged, since internal addresses stay out of
-  the repository either way. **Not changed here:** `SECURITY.md`, `docs/IP_AND_LICENSING.md`,
-  `docs/PROJECT_STATUS.md`, `docs/HARDENING_ROADMAP.md`, `docs/RELEASING.md`,
-  `docs/TELEMETRY_EVIDENCE.md`, `security/sbom/README.md`, `scorecard.yml` and
-  `agents/tools/pfsense_live.py` still describe it as private, and the owner decisions of
-  2026-11-24 that were conditioned on that (Scorecard by hand only, attestation suspended)
-  are the owner's to revisit. Artifact attestation is in fact running again.
+  the repository either way.
+- **Nine more files no longer describe the repository as private** (owner request):
+  `SECURITY.md`, `docs/IP_AND_LICENSING.md`, `docs/PROJECT_STATUS.md`,
+  `docs/HARDENING_ROADMAP.md`, `docs/RELEASING.md`, `docs/TELEMETRY_EVIDENCE.md`,
+  `security/sbom/README.md`, `scorecard.yml` and `agents/tools/pfsense_live.py`. Each now
+  gives both changes of visibility with the measured dates. Wording only: no trigger, guard,
+  permission or code path changed. Two things follow from the facts and are recorded, not
+  acted on. Artifact attestation is running on `main` again (both steps ran on 2026-12-23);
+  no release has been cut since, so a release with bundles is expected and not yet observed.
+  Scorecard stays manual-only: the owner's 2026-11-24 decision was made for a private
+  repository, its reasons no longer apply, and re-enabling the automatic triggers is still
+  the owner's to decide. `docs/IP_AND_LICENSING.md` §5 now records that work committed while
+  the repository was private was disclosed when it became public again.
 - **`pip` 26.2.1 → 26.3.1** in `uv.lock` (owner request). `pip` is a transitive dependency of
   `pip-audit`, so this changes the audit tooling's installer and nothing the platform imports.
   Both pip locks and the SBOM are regenerated; no other package moved.

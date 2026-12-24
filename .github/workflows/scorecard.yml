@@ -35,9 +35,10 @@
 # this flag: while IANUA was public (until 2026-11-21) it was eligible for that
 # scan either way, and the earlier claims of "keep results private" and "no
 # entry in the public OpenSSF dataset" were both wrong. A scan of public
-# repositories does not cover a private one. Whether an entry recorded while
-# it was public still exists has not been checked, since checking means asking
-# an external service about this repository. What is given up is the badge and
+# repositories does not cover a private one. It is public again (measured
+# 2026-12-24), so it is eligible for that scan again. Whether an entry exists
+# has not been checked, since checking means asking an external service about
+# this repository. What is given up is the badge and
 # having any public entry come from our own run rather than theirs.
 #
 # The SARIF artifact below is not a private channel either. The same README
@@ -49,6 +50,14 @@
 # not the owner alone. That upload is the owner's choice (Code scanning *and*
 # the Actions tab) and stays; it is recorded here so the next reader does not
 # mistake it for a private channel.
+#
+# **The repository is public again, and the pause below is still in force.**
+# Measured 2026-12-24: the GitHub API reports `visibility: public`. The change
+# fell between 2026-12-15 and 2026-12-23, the dates `ci.yml`'s attestation
+# steps were last skipped and first run on `main`. The pause was decided for a
+# private repository, and each reason given for it below is about one. Turning
+# the automatic triggers back on is still the owner's decision and still fails
+# `tests/security/test_scorecard_boundary.py` first; nothing here does it.
 #
 # **Paused to manual-only while the repository is private, by owner decision
 # (2026-11-24, DESIGN.md §11).** The `push`, `schedule` and
@@ -64,8 +73,10 @@
 # GitHub Code Security; running the Scorecard CLI locally; making the
 # repository public again.
 #
-# A manual run today still fails, measured 2026-11-23, for two separate
-# reasons:
+# A manual run failed while the repository was private, measured 2026-11-23,
+# for two separate reasons. Neither has been re-measured since it became
+# public: no run has been dispatched, and both reasons are specific to a
+# private repository, so a manual run is expected to work and is not known to:
 #   1. Every run on main since the switch fails in "Run analysis" with
 #      `ListCommits:error during graphqlHandler.setup: ... githubv4.Query:
 #      Resource not accessible by integration` (run #108 onward; #107 on
@@ -109,8 +120,9 @@
 name: Scorecard supply-chain analysis
 
 on:
-  # Manual only while the repository is private (owner decision, 2026-11-24;
-  # see the header). Pinned by tests/security/test_scorecard_boundary.py.
+  # Manual only by owner decision (2026-11-24, made while the repository was
+  # private; it is public again and the decision has not been revisited; see
+  # the header). Pinned by tests/security/test_scorecard_boundary.py.
   workflow_dispatch: {}
 
 # Cancel superseded runs on the same ref: a posture scan only needs to describe

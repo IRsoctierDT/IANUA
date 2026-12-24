@@ -37,7 +37,7 @@ prepare_release.py ──► PR "release: prepare IANUA vX.Y.Z" ──► review
 |---|---|---|
 | Bump all version surfaces | `scripts/prepare_release.py` | PR review |
 | Detect the new version | `release-on-merge.yml` (`detect`) | — |
-| Tag + GitHub Release with dists, SBOM, attestations (none while the repository is private; see step 6), `SHA256SUMS` | `release-on-merge.yml` (`publish`) → `release.yml` | `release` environment |
+| Tag + GitHub Release with dists, SBOM, attestations (none if the repository is private; see step 6), `SHA256SUMS` | `release-on-merge.yml` (`publish`) → `release.yml` | `release` environment |
 | Publish `docs/` to GitHub Pages | `pages.yml` | `github-pages` environment |
 
 ## Implementation Steps
@@ -81,12 +81,15 @@ prepare_release.py ──► PR "release: prepare IANUA vX.Y.Z" ──► review
    next patch version, released through steps 1–5.
 6. **Verify** the release page lists the wheel, sdist, `sbom.cdx.json` and `SHA256SUMS`, plus
    the two attestation bundles (`sbom-attestation.intoto.jsonl`,
-   `provenance-attestation.intoto.jsonl`) when the repository is public. **While it is private
-   the bundles are absent, and that is expected, not a failed release.** GitHub offers artifact
-   attestations on a private repository only on GitHub Enterprise Cloud, so `release.yml` skips
-   both attestation steps. The owner accepted that suspension on 2026-11-24
-   (`docs/HARDENING_ROADMAP.md` §4). Such a release has no signed provenance: `SHA256SUMS`
-   detects a corrupted download, but it does not show who built the files.
+   `provenance-attestation.intoto.jsonl`) when the repository is public, which it is again
+   (measured 2026-12-24; it was private from 2026-11-21). No release has been cut since it
+   became public, so the bundles are expected on the next one and that has not been observed.
+   **If the repository is private the bundles are absent, and that is expected, not a failed
+   release.** GitHub offers artifact attestations on a private repository only on GitHub
+   Enterprise Cloud, so `release.yml` skips both attestation steps. The owner accepted that
+   suspension on 2026-11-24 (`docs/HARDENING_ROADMAP.md` §4). Such a release has no signed
+   provenance: `SHA256SUMS` detects a corrupted download, but it does not show who built the
+   files.
 
    A release published since immutability was enabled should also carry the **Immutable**
    label, and `gh release verify vX.Y.Z --repo IRsoctierDT/IANUA` checks the attestation GitHub

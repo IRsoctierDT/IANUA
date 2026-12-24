@@ -198,11 +198,13 @@ restarting from the seeds each week.
 
 ## 4. Signed SBOM + dependency provenance attestation in CI — implemented
 
-**Status.** Implemented, and verified while the repository was public. **Suspended since
-2026-11-21**, when the repository went private: both attestation steps are now skipped, so
-neither `main` nor a release carries attestations (see the note under **Approach**). **The owner
-accepted the suspension on 2026-11-24** (`DESIGN.md` §11), so it is the intended state while the
-repository is private, not a defect awaiting a fix. Where the
+**Status.** Implemented, and verified while the repository was public. **Suspended from
+2026-11-21**, when the repository went private and both attestation steps were skipped (see the
+note under **Approach**). **The owner accepted the suspension on 2026-11-24** (`DESIGN.md` §11),
+so it was the intended state while the repository was private, not a defect awaiting a fix.
+**Running on `main` again:** the repository is public again (measured 2026-12-24), the guard
+stopped matching, and both steps succeeded in the `build` job on `main` on 2026-12-23. No
+release has been cut since, so a release with bundles is expected and not yet observed. Where the
 feature is available, on push to `main` the `build` job
 produces both a **signed SBOM attestation** (`actions/attest`, explicit CycloneDX predicate) and a
 **SLSA build-provenance attestation** (`actions/attest-build-provenance`), keyless via GitHub
@@ -276,13 +278,17 @@ so consumers can confirm what was built, from which sources, by which workflow.
   both steps and the job still reports success: both were skipped in CI run #1008 on
   2026-11-22. Nothing fails, so nothing alerts. `release.yml` uses the same guard and copies a
   bundle into the release only if one exists, so a release cut now would publish without
-  attestation bundles and pass its own asset check. **On 2026-11-24 the owner accepted that
+  attestation bundles and pass its own asset check. (That described the private interval;
+  see **Status** for what holds now.) **On 2026-11-24 the owner accepted that
   suspension** instead of making the repository public again or moving it to an organization on
   GitHub Enterprise Cloud. Either of those would restore attestation with no CI change, because
   the guard would stop matching. Disabling or loosening the guard would not, since the API
   refuses this repository class. **What is given up while private:** a release carries no signed
   provenance. Its `SHA256SUMS` still detects a corrupted download, but it is published beside
-  the files it covers, so it does not show who built them.
+  the files it covers, so it does not show who built them. **The first of those two has since
+  happened:** the repository became public again between 2026-12-15, when both steps were
+  still skipped on `main`, and 2026-12-23, when both ran. Commits pushed to `main` while it was
+  private carry no attestation and do not gain one.
 
 **Acceptance criteria.**
 - CI produces a signed SBOM attestation and a build-provenance attestation on release/`main`.
