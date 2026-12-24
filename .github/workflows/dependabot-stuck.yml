@@ -1,0 +1,64 @@
+# dependabot-stuck.yml — fail, once a day, when an auto-merge Dependabot pull
+# request has been open too long.
+#
+# WHY. dependabot-automerge.yml arms auto-merge and the pull request then
+# "simply sits" until its required checks are green. Two ways of sitting are
+# silent (measured from this repository's Actions history, 2026-12-24):
+#
+#   never armed   The arming run did not start a job (billing lock: six runs,
+#                 2026-10-26 to 11-30). A re-run cannot repair it, because the
+#                 human re-running becomes triggering_actor and the gate skips.
+#   armed, red    A check failed for a reason later fixed on main (#394, #397).
+#                 A re-run reuses the stale merge commit, and Dependabot does
+#                 not rebase a branch carrying the derived-artifact commit.
+#
+# Both recover with one `@dependabot recreate` comment. This workflow is only
+# the alert: a failed scheduled run notifies the owner.
+#
+# WHAT IT CANNOT DO, by construction. Its token is read-only (contents,
+# pull-requests). It does not comment, re-run, arm, merge or push, and it never
+# checks out or executes a pull request's code: a scheduled run uses main's
+# files. The list of pull requests is untrusted input and is handed to
+# scripts/check_dependabot_stuck.py as a file; that script prints no title and
+# only an allow-listed branch-name shape. Recovery stays a human action.
+#
+# RESIDUAL. If Actions itself is not running (the billing lock above), this
+# does not run either. It covers a failed arming run and a red armed pull
+# request, not an account-wide stop.
+name: Dependabot stuck pull requests
+
+on:
+  schedule:
+    - cron: "23 10 * * *"   # daily 10:23 UTC, after the Monday 08:45 UTC batch
+  workflow_dispatch: {}
+
+# Least privilege by default (AGENTS.md §3).
+permissions:
+  contents: read
+
+jobs:
+  stuck:
+    name: Auto-merge pull requests older than the limit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # list open pull requests; nothing is written
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: List open pull requests (read-only token)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPOSITORY/pulls?state=open&per_page=100" > "$RUNNER_TEMP/pulls.json"
+      - name: Report (exit 1 stuck, exit 2 undetermined; both fail the job)
+        run: |
+          set -euo pipefail
+          python scripts/check_dependabot_stuck.py --pulls "$RUNNER_TEMP/pulls.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

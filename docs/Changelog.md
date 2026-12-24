@@ -5,6 +5,29 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **`AGENTS.md` no longer says the repository is private.** Measured on 2026-12-24, the
+  GitHub API reports it public and an anonymous request reads it; `ci.yml`'s attestation
+  steps, which skip on a private repository, were skipped on `main` on 2026-12-15 and ran on
+  2026-12-23, so it changed between those dates. §5 (stage 8, phase 3) now records both
+  changes of visibility; its conclusion is unchanged, since internal addresses stay out of
+  the repository either way. **Not changed here:** `SECURITY.md`, `docs/IP_AND_LICENSING.md`,
+  `docs/PROJECT_STATUS.md`, `docs/HARDENING_ROADMAP.md`, `docs/RELEASING.md`,
+  `docs/TELEMETRY_EVIDENCE.md`, `security/sbom/README.md`, `scorecard.yml` and
+  `agents/tools/pfsense_live.py` still describe it as private, and the owner decisions of
+  2026-11-24 that were conditioned on that (Scorecard by hand only, attestation suspended)
+  are the owner's to revisit. Artifact attestation is in fact running again.
+- **`pip` 26.2.1 → 26.3.1** in `uv.lock` (owner request). `pip` is a transitive dependency of
+  `pip-audit`, so this changes the audit tooling's installer and nothing the platform imports.
+  Both pip locks and the SBOM are regenerated; no other package moved.
+- **A daily check now fails when an auto-merge Dependabot pull request is stuck.**
+  `.github/workflows/dependabot-stuck.yml` runs `scripts/check_dependabot_stuck.py` once a day
+  with a read-only token and fails if a `dev-toolchain` or `actions-all` pull request has been
+  open more than 48 hours, saying whether auto-merge was never armed or is armed with red
+  checks. Until now both cases were silent: #376 waited five days unarmed after a billing lock
+  stopped the arming run, and #394 and #397 waited on failures fixed later on `main`. The check
+  only alerts; recovery is still one `@dependabot recreate` comment. The `runtime`, npm and
+  major-version pull requests are listed and never fail it. It does not run if Actions itself
+  is stopped.
 - **`cli/` is inside every quality gate, and its input is validated.**
   `cli/run_incident.py` and `cli/batch_run_incidents.py` were in no gate scope: not
   type-checked, not scanned by bandit, not counted by the coverage floor, not packaged.
