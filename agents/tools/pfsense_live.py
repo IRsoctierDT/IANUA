@@ -20,11 +20,11 @@ The order of checks for :meth:`PfSenseLive.send`, each fail-closed:
    ``data/egress.local.json``, because §5 treats internal addresses as
    sensitive) **and** in ``data/pfsense.local.json``. Neither file alone is
    sufficient. The decision was made while this repository was public, and it
-   still holds now that it is private (since 2026-11-21), because private is
-   not confidential: every collaborator, CI token, installed integration and
-   clone can still read it, and it can be made public again, which publishes
-   its whole history. So internal addresses stay out of the repository
-   whatever its visibility.
+   holds whatever the visibility: the repository was private from 2026-11-21
+   and is public again (measured 2026-12-24). Private was never confidential,
+   since every collaborator, CI token, installed integration and clone could
+   read it, and making it public again published its whole history. So
+   internal addresses stay out of the repository whatever its visibility.
 3. **Signed approval.** A :class:`VerifiedApproval`, used once here and still
    unexpired; the request is derived from it by
    :meth:`agents.tools.pfsense.PfSenseDryRun.prepare`, so it cannot name

@@ -72,13 +72,16 @@ Critical findings (CVSS ≥ 9.0) will be prioritized for an expedited patch.
   requests that touch them and weekly (`.github/workflows/fuzz.yml`); Hypothesis
   property tests cover the tool input validators in the main test suite
 - **Supply-chain posture**: OpenSSF **Scorecard** (`.github/workflows/scorecard.yml`),
-  **run by hand only** while the repository is private (owner decision,
-  2026-11-24). On a private repository owned by a user account it fails before
+  **run by hand only** (owner decision, 2026-11-24, made while the repository
+  was private). On a private repository owned by a user account it fails before
   analysis, and Code scanning, where it reports, is not available there. The
-  workflow header has the measurements. Results are never published to the
+  repository is public again (measured 2026-12-24), so that reason no longer
+  applies, but the automatic triggers stay off until the owner revisits the
+  decision. The workflow header has the measurements. Results are never published to the
   OpenSSF API (`publish_results: false`), so there is no Scorecard badge. That
   flag does not decide whether the repository is in OpenSSF's public dataset,
-  which follows its visibility.
+  which follows its visibility: a public repository is eligible for OpenSSF's
+  own weekly scan whatever this workflow does.
 - **Tamper-evident audit**: hash-chained JSONL audit log with rotation,
   checkpoint anchoring, and HMAC or Ed25519 head signing; standalone
   read-only verifier (`scripts/audit_verify.py`) with fail-closed exit codes

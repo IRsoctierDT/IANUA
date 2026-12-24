@@ -9,7 +9,7 @@
 >
 > | | |
 > |---|---|
-> | **Status** | Current as of 2026-11-23 (v2.4.0). The repository was made private on 2026-11-21 and private is now the default; §1, §2 and §5 record what that does and does not change. |
+> | **Status** | Visibility corrected 2026-12-24; otherwise current as of 2026-11-23 (v2.4.0). The repository was made private on 2026-11-21 and is public again (measured 2026-12-24); §1, §2 and §5 record what that does and does not change. |
 > | **Owner** | Repository maintainer (human) |
 > | **Companion docs** | [`LICENSE`](../LICENSE), [`NOTICE`](../NOTICE), [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 > | **Review trigger** | Forming an entity · taking paying work · filing a mark · considering a patent |
@@ -22,10 +22,13 @@ IANUA is released under the **Apache License 2.0**. Copyright is held by the
 individual author; there is no entity in the chain today. The IANUA name and
 marks are **reserved** and deliberately excluded from the code grant.
 
-The repository has been **private since 2026-11-21**, and private is now the
-default (owner decision, 2026-11-23). The licence is unchanged: anyone who
-receives a copy holds it under Apache-2.0, and everything published before that
-date stays disclosed and licensed (§5).
+The repository was **private from 2026-11-21** and is **public again**: measured
+on 2026-12-24, and the change fell between 2026-12-15 and 2026-12-23 (§5). The
+owner decided on 2026-11-23 that private was the default; no later decision
+reversing that is recorded in this repository, so whether public is the intended
+state is the owner's to confirm. The licence is unchanged: anyone who receives a
+copy holds it under Apache-2.0, and everything in the history, including what
+was committed while it was private, is now disclosed and licensed (§5).
 
 The practical stack for a project like this is **copyright + trademark + trade
 secret**, not patents. Patents are largely foreclosed for already-published
@@ -47,10 +50,10 @@ Apache-2.0-licensed platform.
 4. Attribute honestly and make the provenance of every bundled artifact
    checkable.
 
-**Open (owner decision, not yet made):** how the work reaches a reviewer who has
-not been given access, now that the repository is private: a public mirror,
-published release artifacts, or published case studies. Until one is chosen, a
-reviewer sees the code only when they are given access to this repository.
+**Open only if the repository is made private again (owner decision, not yet
+made):** how the work reaches a reviewer who has not been given access: a public
+mirror, published release artifacts, or published case studies. While the
+repository is public, as it is on 2026-12-24, any reviewer can read it.
 
 ---
 
@@ -212,6 +215,15 @@ commonly fail.
   treated as gone. A US filing may still be possible for material disclosed
   within the past year, measured from first public disclosure — an attorney
   would need to date that precisely.
+- **It is public again, and that published the private interval too.** Measured
+  on 2026-12-24: the GitHub API reports `visibility: public` and an anonymous
+  request reads the repository. `ci.yml`'s attestation steps, which skip on a
+  private repository, were skipped on `main` on 2026-12-15 and ran on
+  2026-12-23, so the change fell between those dates. Everything committed
+  between 2026-11-21 and then was disclosed at that point, not when it was
+  written. Treat it as disclosed no later than 2026-12-23; an attorney would
+  need the exact date, which GitHub's audit log holds and this repository does
+  not.
 - **Copies taken while it was public stay licensed.** Apache-2.0's §2 copyright
   grant is "perpetual, worldwide, non-exclusive, no-charge, royalty-free,
   irrevocable", and its §3 patent grant is the same "(except as stated in this
@@ -232,8 +244,9 @@ otherwise let you charge for.
 
 **The one rule to remember:** if something is genuinely patent-worthy, it must
 be **held back from any public disclosure until it is filed**. Publishing first
-is the irreversible step. Keep it out of this repository too: being private now
-does not stop it being made public again, which would publish its whole history.
+is the irreversible step. Keep it out of this repository too, whatever its
+visibility: it was private from 2026-11-21 and is public again, which published
+its whole history, including everything committed in between.
 
 ---
 
