@@ -5,6 +5,15 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **A daily check now fails when an auto-merge Dependabot pull request is stuck.**
+  `.github/workflows/dependabot-stuck.yml` runs `scripts/check_dependabot_stuck.py` once a day
+  with a read-only token and fails if a `dev-toolchain` or `actions-all` pull request has been
+  open more than 48 hours, saying whether auto-merge was never armed or is armed with red
+  checks. Until now both cases were silent: #376 waited five days unarmed after a billing lock
+  stopped the arming run, and #394 and #397 waited on failures fixed later on `main`. The check
+  only alerts; recovery is still one `@dependabot recreate` comment. The `runtime`, npm and
+  major-version pull requests are listed and never fail it. It does not run if Actions itself
+  is stopped.
 - **An accepted `pip-audit` advisory is now a dated entry in a committed file, not a flag.**
   `scripts/pip_audit_gate.py` runs the Security job's audit and the daily scan, adding one
   `--ignore-vuln` per entry in `security/pip-audit-ignores.json`. An entry names one advisory
