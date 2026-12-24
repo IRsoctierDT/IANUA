@@ -152,6 +152,7 @@ ianua/
 ├── sli/                       # Service-level indicators for the platform itself (fail-closed)
 ├── collect/                   # Local log collection (declared sources; reaches outside the project)
 ├── scripts/                   # Operational & maintenance CLIs (verify, SBOM, status page)
+├── cli/                       # User-facing entry points to the orchestrator (one log, or a batch file)
 ├── rag/                       # Ingestion, chunking, embedding, retrieval, citations
 ├── mcp/                       # MCP server + sandboxed tool execution
 ├── dashboard/                 # Streamlit command center (SOC, batch, KB, health)
@@ -939,17 +940,32 @@ the whole of what is licensed:
   first version of this amendment let the class's standing `allow` stand in for the
   grant, and the owner closed that the same day. The grant does not override the kill
   switch: a deny-listed `llm:generate` still stops the call.
+- **Embedding requests pass the same gate under their own label, `llm:embed`
+  (2026-12-23).** `OllamaEmbedder` is defined in `agents/tools/llm.py` and reaches its
+  transport only through `_send_gated`; `rag/embeddings.py` re-exports it and defines
+  nothing. Deny-listing `llm:embed` stops embeddings alone, `llm:generate` stops text
+  generation alone, and re-gating the class stops both. A request carries up to eight
+  texts, so one record covers one request and not one text. An embedding host that is not
+  loopback takes both controls with its own grant label, `llm:embed-remote`, which the
+  owner decided on 2026-12-23 to keep separate from `llm:remote`: a grant written for
+  remote text generation does not also send corpus text off the node. The record never
+  holds an embedding input, a vector, a digest of either, a length or a count.
 - **The record holds the principal, backend, model name, destination and endpoint —
   never the prompt, the response, a digest of either, or their lengths.** The prompt is
   built from telemetry; a digest of a low-entropy prompt is a dictionary oracle.
 
-**Residuals, stated rather than implied.** The embedder (`rag/embeddings.py`) is not
-behind this gate yet and still accepts `localhost`; it joins in a later phase. The gate
+**Residuals, stated rather than implied.** The batch embedding endpoint is not
+verified against a live Ollama server. Three paths stay outside the gate: the dashboard's
+Ollama status check (`dashboard/ollama_service.py`), a bare `GET` to `127.0.0.1` with no
+model input, unrecorded by decision because it runs on every rerun; `ollama list` in
+`dashboard/system_health.py`, a subprocess whose client reads `OLLAMA_HOST` itself; and
+in-process `sentence-transformers` models, which call no server. The gate
 has no report-only mode. A record is written before the request, so it shows a call was
 decided, not that the server answered. The principal is what the caller claimed
 (`agents/policies/principal.py`), not a verified identity. An injected `transport` is the
-test seam and is trusted to go where the gate tells it. Granting `llm:remote` and
-declaring a host sends prompts built from telemetry off the node, so both edits are the
+test seam and is trusted to go where the gate tells it. Granting `llm:remote` or
+`llm:embed-remote` and declaring a host sends prompts built from telemetry, or corpus
+text and queries, off the node, so both edits are the
 owner's decision under the §5.1 external-network gate and never an agent's; and because
 an allow-list entry matches on the label alone (`docs/POLICY_AND_AUDIT.md`), the grant is
 for that string in any class. The dashboard records the signed-in identity as the
@@ -958,7 +974,9 @@ passkey or hardware-key factor for the dashboard, which is a separate change to
 `dashboard/auth_gate.py` and the identity provider's configuration and is **not** made
 here. The dashboard labels its screen records `direct`, since the log there is the
 signed-in user's own input; every other path stays `indirect`.
-`cli/` supplies the context but stays outside the lint, type and coverage gates.
+`cli/` supplies the context and, since 2026-12-23, is inside every gate the other
+packages are: mypy, bandit, the coverage floor and `packages.find`. Its input boundary is
+`cli/_input.py`, held by `tests/security/test_cli_input_boundary.py`.
 
 ### 5.1 Approval Gates (human-in-the-loop)
 
@@ -1199,10 +1217,10 @@ ruff check .
 #    own interpreter, so a standalone install does not share one with the
 #    project. Measured without it on a fresh container: 134 errors in 132
 #    files, 132 of them a missing `pytest` stub. CI carries it too.
-mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli
+mypy --python-executable "$(command -v python)" agents attack intel ingest store correlation pipeline collect scripts tests dashboard mcp rag compliance sli cli
 
 # 5. Security static analysis (SAST) — same config and scope as CI
-bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard
+bandit -c pyproject.toml -r agents attack intel ingest store correlation pipeline collect scripts mcp sli dashboard cli
 
 # 6. Drift gates — derived artifacts must match their sources
 python scripts/check_locks.py           # exported pip locks ↔ uv.lock
@@ -1380,8 +1398,8 @@ in the pipeline."
 
 1. **Setup** — pinned toolchain, cached deps, reproducible install.
 2. **Static analysis** — `ruff check`, `ruff format --check`, `mypy` over the same
-   fifteen packages §7 names (`agents attack intel ingest store correlation pipeline
-   collect scripts tests dashboard mcp rag compliance sli`). §8 claims §7 is mirrored
+   sixteen packages §7 names (`agents attack intel ingest store correlation pipeline
+   collect scripts tests dashboard mcp rag compliance sli cli`). §8 claims §7 is mirrored
    exactly, so this list is part of that claim: it had drifted to six of the fourteen,
    and `tests/unit/test_gate_scope_parity.py` now pins this prose as well as the §7
    block. Keep the two in step — the parity test is what caught `sli` missing here.
