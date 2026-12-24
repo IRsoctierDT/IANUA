@@ -3,100 +3,58 @@
 
 """Embedding backends for the RAG pipeline.
 
-`OllamaEmbedder` calls a LOCAL Ollama server for embeddings. It checks the host
-against an allow-list when it is constructed, uses a bounded timeout, and fails
-closed on any error -- it never silently returns a partial or zero vector.
+``OllamaEmbedder`` calls a LOCAL Ollama server for embeddings, behind the model gate.
+The class is defined in ``agents/tools/llm.py`` and re-exported here, so the one
+module that can reach a model server holds the embedder's transport too, and the
+whole-tree guards in ``tests/security/test_model_gate.py`` cover it. This module has
+no transport, no opener and no host check of its own
+(``tests/security/test_embed_gate.py`` asserts that over its AST).
 
-**What that allow-list does not cover, stated because an earlier version of this
-docstring claimed the AGENTS.md §5 default-deny posture outright** (read from the
-code below on 2026-12-06, not measured against a live server):
+What every embedding request passes, in order (AGENTS.md §5, model inference;
+DESIGN.md §11, 2026-12-23):
 
-* The check runs in ``__post_init__`` only. The dataclass is mutable and ``embed``
-  does not re-check, so a ``host`` assigned after construction is not validated.
-* ``allowed_hosts`` is a caller-supplied field, so any caller can widen it, and the
-  default set includes the name ``localhost``, which is resolved at connect time.
-* The transport is a bare ``urllib.request.urlopen``. The default opener honours
-  ``http_proxy`` from the environment and follows HTTP redirects, so a request
-  addressed to loopback can leave for a host the allow-list never saw.
-  ``agents/tools/llm.py`` measured and closed both for text generation.
-* There is no policy decision and no audit record on an embedding call.
+* **A context.** The embedder is built with a ``ModelContext`` (policy engine, audit
+  chain, explicit principal). Without one it cannot be built and nothing is sent.
+* **The destination**, checked at construction and again at every request: an IP
+  literal, ``127.0.0.1`` or ``::1``. A hostname is refused, ``localhost`` included.
+  There is no ``allowed_hosts`` field; an earlier version had one that any caller
+  could widen. Any other address needs both a declaration in
+  ``agents/policies/egress.json`` and an ``external_network`` grant for
+  ``llm:embed-remote``. Both ship empty.
+* **A policy decision** under class ``model_inference``, label ``llm:embed``. The
+  class ships ``allow``; deny-listing the label stops embeddings alone.
+* **An audit record** (``action="model:llm:embed"``) written before the request. It
+  names the principal, backend, model, destination and endpoint, and never the
+  embedding input, a vector, a digest of either, a length or a count.
+* **The transport**: no environment proxy, every redirect refused, the response read
+  to a fixed bound and refused if it is short of its ``Content-Length``.
 
-Hardening the transport and joining the model gate in ``agents/tools/llm.py``
-(action class ``model_inference``) arrive in a later phase (owner decision,
-2026-12-06; DESIGN.md §11). Until then this module is a loopback convenience with
-a construction-time host check, not an enforced egress control.
+Requests are batched, ``MAX_EMBED_BATCH`` texts each, so an ingest of *n* chunks
+writes ``ceil(n / MAX_EMBED_BATCH)`` records.
 
-Only the Python standard library is used (urllib), so the package has no extra
-runtime dependency. Tests inject a fake transport; no network is touched in CI.
+Not verified against a live Ollama server: the batch endpoint's request and response
+shapes follow Ollama's API documentation, and tests use an injected transport or a
+loopback stub. A server older than the batch endpoint answers 404, which fails closed.
+
+Only the Python standard library is used. No network is touched in CI.
 """
 
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from agents.tools.llm import (
+    DEFAULT_EMBED_MODEL,
+    MAX_EMBED_BATCH,
+    MAX_EMBED_TEXT_CHARS,
+    ModelContext,
+    OllamaEmbedder,
+    Transport,
+)
 
-from agents.tools.validation import ValidationError
-
-# Transport seam: (url, json_body, timeout) -> decoded JSON response.
-Transport = Callable[[str, dict[str, object], float], dict[str, object]]
-
-# Default-deny: only loopback hosts are allowed unless explicitly extended.
-DEFAULT_ALLOWED_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
-
-
-def _urllib_transport(url: str, body: dict[str, object], timeout: float) -> dict[str, object]:
-    data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})  # noqa: S310 - host allow-listed by OllamaEmbedder.__post_init__
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - host allow-listed by OllamaEmbedder.__post_init__
-            return json.loads(resp.read().decode("utf-8"))  # type: ignore[no-any-return]
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise ValidationError(f"embedding request failed: {exc}") from exc
-
-
-@dataclass
-class OllamaEmbedder:
-    """Embedding backend backed by a local Ollama instance.
-
-    Args:
-        host: Base URL of the Ollama server (must resolve to an allowed host).
-        model: Embedding model name (e.g. ``nomic-embed-text``).
-        timeout: Per-request timeout in seconds (bounded; fail closed).
-        allowed_hosts: Host allow-list enforced before any request.
-        transport: Injectable HTTP seam (defaults to stdlib urllib).
-    """
-
-    host: str = "http://127.0.0.1:11434"
-    model: str = "nomic-embed-text"
-    timeout: float = 30.0
-    allowed_hosts: frozenset[str] = DEFAULT_ALLOWED_HOSTS
-    transport: Transport = field(default=_urllib_transport)
-
-    def __post_init__(self) -> None:
-        parsed = urlparse(self.host)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValidationError(f"invalid Ollama host: {self.host!r}")
-        if parsed.hostname not in self.allowed_hosts:
-            raise ValidationError(
-                f"host {parsed.hostname!r} not in egress allow-list {sorted(self.allowed_hosts)}"
-            )
-        if self.timeout <= 0:
-            raise ValidationError("timeout must be positive")
-
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return one embedding vector per input text (order preserved)."""
-        url = f"{self.host.rstrip('/')}/api/embeddings"
-        vectors: list[list[float]] = []
-        for text in texts:
-            if not isinstance(text, str):
-                raise ValidationError("each input must be a string")
-            payload = self.transport(url, {"model": self.model, "prompt": text}, self.timeout)
-            vector = payload.get("embedding")
-            if not isinstance(vector, list) or not vector:
-                raise ValidationError("embedder returned no 'embedding' vector")
-            vectors.append([float(x) for x in vector])
-        return vectors
+__all__ = [
+    "DEFAULT_EMBED_MODEL",
+    "MAX_EMBED_BATCH",
+    "MAX_EMBED_TEXT_CHARS",
+    "ModelContext",
+    "OllamaEmbedder",
+    "Transport",
+]

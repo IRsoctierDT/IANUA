@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Ivan Rozenblad
 # SPDX-License-Identifier: Apache-2.0
 
-"""Local LLM generation client — the sanctioned, gated path to a text-generation model.
+"""Local model client — the sanctioned, gated path to a model server.
 
-``OllamaGenerator`` and ``LlamaCppGenerator`` call a LOCAL model server. Every request
-either of them makes passes through one private function, :func:`_send_gated`, and
-nothing else in this module may call the transport
-(``tests/security/test_model_gate.py`` asserts that over this file's AST).
+``OllamaGenerator`` and ``LlamaCppGenerator`` call a LOCAL text-generation server, and
+``OllamaEmbedder`` (re-exported by ``rag/embeddings.py``) calls a local embedding
+model. Every request any of them makes passes through one private function,
+:func:`_send_gated`, and nothing else in this module may call the transport
+(``tests/security/test_model_gate.py`` asserts that over this file's AST). The
+embedder lives here, and not in ``rag/``, so that one module holds the only code that
+can reach a model server and one set of guards covers all of it.
 
 **The gate, in order: destination, decide, record, send** (AGENTS.md §5, model
 inference; DESIGN.md §11, 2026-12-06):
@@ -28,24 +31,33 @@ inference; DESIGN.md §11, 2026-12-06):
    The request URL is rebuilt from the parsed address, so what was checked is what is
    dialled.
 3. **A policy decision.** ``engine.decide(action_class="model_inference",
-   label="llm:generate")``. The class ships as ``allow``, which makes this a kill
-   switch and an audit trail, not a restriction: an operator stops every model call
-   by adding ``llm:generate`` to the bundle's ``deny`` list, or by re-gating the class.
+   label="llm:generate")``, or ``label="llm:embed"`` for an embedding request. The
+   class ships as ``allow``, which makes this a kill switch and an audit trail, not a
+   restriction: an operator stops text generation by adding ``llm:generate`` to the
+   bundle's ``deny`` list, embeddings by adding ``llm:embed``, and both by re-gating
+   the class. The two labels are separate so each can be denied and counted alone.
 4. **An audit record, on every outcome**, written *before* the request. ``actor`` is
-   the principal, ``action`` is ``model:llm:generate``, and ``reason`` follows a
-   strict grammar (:func:`parse_reason`): backend, model name, destination, endpoint
-   and which check decided. **Never the prompt, the response, a digest of either, or
-   their lengths.** If the record cannot be written, nothing is sent.
+   the principal, ``action`` is ``model:llm:generate`` or ``model:llm:embed``, and
+   ``reason`` follows a strict grammar (:func:`parse_reason`): backend, model name,
+   destination, endpoint and which check decided. **Never the prompt, the embedding
+   input, the response, a digest of any of them, or their lengths or count.** If the
+   record cannot be written, nothing is sent.
 5. Only then the transport, with the proxy bypass and redirect refusal below.
 
 Every gate failure raises :class:`ModelGateError`, a
 :class:`~agents.tools.validation.ValidationError`, so callers that already degrade to
 the deterministic report on that type keep doing so.
 
+An embedding request carries up to :data:`MAX_EMBED_BATCH` texts (Ollama's batch
+endpoint, ``/api/embed``), so one record covers one request and an ingest writes
+``ceil(texts / MAX_EMBED_BATCH)`` records, not one per text (DESIGN.md §11,
+2026-12-23, for the measured cost that decided this).
+
 What the gate does not do, stated rather than implied: it has no report-only mode;
-it records that a call was *decided*, not that the server answered; an injected
-``transport`` is test seam and is trusted to go where it is told; and the embedder
-(``rag/embeddings.py``) does not pass through it yet.
+it records that a call was *decided*, not that the server answered; and an injected
+``transport`` is test seam and is trusted to go where it is told. In-process
+embedding models (``sentence-transformers`` in the Qdrant scripts and the dashboard's
+KB search) call no model server and are outside it.
 
 Only the Python standard library is used (urllib). Tests inject a fake transport.
 The default model is read from ``LLM_MODEL`` (default ``qwen3.5:9b``) and the host
@@ -61,7 +73,7 @@ import math
 import os
 import re
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, Final, NoReturn, Protocol, cast
@@ -114,11 +126,60 @@ AUDIT_ACTION: Final = f"{MODEL_PREFIX}{ACTION_LABEL}"
 REMOTE_ACTION_CLASS: Final = "external_network"
 REMOTE_ACTION_LABEL: Final = "llm:remote"
 
+#: The embedder's own label under the same class, so embeddings can be denied and
+#: counted apart from text generation. Deny-listing it stops every embedding request
+#: and leaves the narrative running; re-gating the class stops both.
+EMBED_ACTION_LABEL: Final = "llm:embed"
+EMBED_AUDIT_ACTION: Final = f"{MODEL_PREFIX}{EMBED_ACTION_LABEL}"
+#: The ``external_network`` grant an embedding host that is not loopback needs. A
+#: label of its own, so a grant written for remote text generation does not also send
+#: corpus text and queries off the node.
+EMBED_REMOTE_ACTION_LABEL: Final = "llm:embed-remote"
+EMBED_ENDPOINT: Final = "/api/embed"
+DEFAULT_EMBED_MODEL = "nomic-embed-text"
+#: Texts per embedding request, and so per audit record. Eight 4096-dimension vectors
+#: fit under :data:`MAX_RESPONSE_BYTES` with room to spare.
+MAX_EMBED_BATCH: Final = 8
+#: One embedding input. A chunk is 800 characters; anything near this is not a chunk.
+MAX_EMBED_TEXT_CHARS: Final = 32_768
+#: Dimensions in one returned vector. The largest embedding models in use are 4096.
+MAX_EMBED_DIMENSIONS: Final = 8_192
+
 #: Backend name -> the one endpoint it calls. Closed: the reason grammar names both.
 _ENDPOINTS: Final[dict[str, str]] = {
     "ollama": "/api/generate",
     "llamacpp": "/v1/chat/completions",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class _Operation:
+    """What kind of request the gate is deciding: its labels and its endpoints.
+
+    Closed: the gate accepts the two instances below and nothing else, so a caller
+    cannot invent a label that no deny-list entry names.
+    """
+
+    label: str
+    remote_label: str
+    endpoints: Mapping[str, str]
+
+    @property
+    def audit_action(self) -> str:
+        return f"{MODEL_PREFIX}{self.label}"
+
+
+_GENERATE: Final = _Operation(ACTION_LABEL, REMOTE_ACTION_LABEL, _ENDPOINTS)
+_EMBED: Final = _Operation(
+    EMBED_ACTION_LABEL, EMBED_REMOTE_ACTION_LABEL, {"ollama": EMBED_ENDPOINT}
+)
+_OPERATIONS: Final = (_GENERATE, _EMBED)
+#: Every (backend, endpoint) pair a record may name, across both operations.
+_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
+    (backend, endpoint)
+    for operation in _OPERATIONS
+    for backend, endpoint in operation.endpoints.items()
+)
 _DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
 #: Recorded when a host cannot be parsed into an address, so a refusal never quotes it.
 UNRECORDABLE_DESTINATION: Final = "?"
@@ -134,7 +195,7 @@ _REASON = re.compile(
     r"backend=(?P<backend>ollama|llamacpp); "
     r"model=(?P<model>[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}); "
     r"dest=(?P<dest>\?|[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}|\[[0-9a-f:]{2,39}\]:[0-9]{1,5}); "
-    r"endpoint=(?P<endpoint>/api/generate|/v1/chat/completions); "
+    r"endpoint=(?P<endpoint>/api/generate|/v1/chat/completions|/api/embed); "
     r"gate=(?P<gate>policy|destination|egress)"
 )
 
@@ -309,11 +370,23 @@ def _validate_timeout(timeout: object) -> float:
     return float(timeout)
 
 
-def _reason(backend: str, model: str, dest: str, gate: str) -> str:
-    return (
-        f"backend={backend}; model={model}; dest={dest}; "
-        f"endpoint={_ENDPOINTS[backend]}; gate={gate}"
-    )
+@dataclass(frozen=True, slots=True)
+class _Call:
+    """The validated identity of one request: what its record will say about it."""
+
+    operation: _Operation
+    backend: str
+    model: str
+
+    @property
+    def endpoint(self) -> str:
+        return self.operation.endpoints[self.backend]
+
+    def reason(self, dest: str, gate: str) -> str:
+        return (
+            f"backend={self.backend}; model={self.model}; dest={dest}; "
+            f"endpoint={self.endpoint}; gate={gate}"
+        )
 
 
 def parse_reason(reason: str) -> dict[str, str]:
@@ -329,20 +402,20 @@ def parse_reason(reason: str) -> dict[str, str]:
     if found is None:
         raise ModelGateError("reason does not follow the model gate's grammar")
     fields = cast(dict[str, str], found.groupdict())
-    if _ENDPOINTS[fields["backend"]] != fields["endpoint"]:
+    if (fields["backend"], fields["endpoint"]) not in _ROUTES:
         raise ModelGateError("reason names an endpoint its backend does not call")
     return fields
 
 
-def _record(context: ModelContext, *, decision: str, reason: str) -> None:
+def _record(context: ModelContext, call: _Call, *, decision: str, dest: str, gate: str) -> None:
     """Write one gate decision, or raise :class:`ModelGateError` so nothing is sent."""
     try:
         context.audit.record(
             actor=context.principal.render(),
-            action=AUDIT_ACTION,
+            action=call.operation.audit_action,
             action_class=ACTION_CLASS,
             decision=decision,
-            reason=reason,
+            reason=call.reason(dest, gate),
         )
     except Exception as exc:  # any failure to record must stop the send
         raise ModelGateError(
@@ -350,16 +423,39 @@ def _record(context: ModelContext, *, decision: str, reason: str) -> None:
         ) from exc
 
 
+class _Client(Protocol):
+    """What the gate reads from a generator or an embedder, once per request."""
+
+    @property
+    def context(self) -> ModelContext: ...
+    @property
+    def host(self) -> str: ...
+    @property
+    def model(self) -> str: ...
+    @property
+    def timeout(self) -> float: ...
+    @property
+    def transport(self) -> Transport: ...
+
+
 def _send_gated(
-    generator: OllamaGenerator | LlamaCppGenerator, *, backend: str, body: dict[str, object]
+    client: _Client,
+    *,
+    backend: str,
+    body: dict[str, object],
+    operation: _Operation = _GENERATE,
 ) -> dict[str, object]:
     """The one path to the transport: destination, decide, record, send.
 
-    Each generator field is read **once**, here, and the request is built from those
-    snapshots: the generators are mutable dataclasses, and re-reading ``host`` after
+    Each client field is read **once**, here, and the request is built from those
+    snapshots: the clients are mutable dataclasses, and re-reading ``host`` after
     the check let a concurrent writer put a host the check never saw into the request
     (measured: 1,153 of 100,000 calls). The model name is added to ``body`` here for
     the same reason, so the model recorded is the model sent.
+
+    ``operation`` selects the label the call is decided and recorded under
+    (``llm:generate`` or ``llm:embed``) and the endpoint it may reach. It is one of
+    two module constants; anything else is refused before a decision is asked for.
 
     A refused destination is recorded as a ``deny`` (``gate=destination``) before the
     refusal is raised; a non-loopback destination with no ``external_network`` grant
@@ -367,13 +463,15 @@ def _send_gated(
     recorded as the engine's own decision (``gate=policy``). All of it happens before
     the transport is touched.
     """
-    context, transport = generator.context, generator.transport
-    host, model, timeout = generator.host, generator.model, generator.timeout
+    context, transport = client.context, client.transport
+    host, model, timeout = client.host, client.model, client.timeout
     if not isinstance(context, ModelContext):
         raise ModelGateError("model call has no policy context; nothing was sent")
-    if backend not in _ENDPOINTS:
+    if not any(operation is known for known in _OPERATIONS):
+        raise ModelGateError("unknown model operation")
+    if backend not in operation.endpoints:
         raise ModelGateError("unknown model backend")
-    model = _validate_model(model)
+    call = _Call(operation=operation, backend=backend, model=_validate_model(model))
     timeout = _validate_timeout(timeout)
 
     rendered = UNRECORDABLE_DESTINATION
@@ -382,7 +480,7 @@ def _send_gated(
         rendered = destination.rendered
         _authorize_destination(destination)
     except ModelGateError:
-        _record(context, decision="deny", reason=_reason(backend, model, rendered, "destination"))
+        _record(context, call, decision="deny", dest=rendered, gate="destination")
         raise
 
     try:
@@ -390,39 +488,35 @@ def _send_gated(
         # too. Recorded only when it refuses, so one call is still one record.
         if destination.address not in LOOPBACK:
             grant = context.engine.decide(
-                action_class=REMOTE_ACTION_CLASS, label=REMOTE_ACTION_LABEL
+                action_class=REMOTE_ACTION_CLASS, label=operation.remote_label
             )
             if grant.decision != "allow":
-                _record(
-                    context,
-                    decision=grant.decision,
-                    reason=_reason(backend, model, rendered, "egress"),
-                )
+                _record(context, call, decision=grant.decision, dest=rendered, gate="egress")
                 raise ModelBlockedError(
                     "model call blocked by policy: a model host that is not loopback needs "
-                    f"an {REMOTE_ACTION_CLASS} grant for {REMOTE_ACTION_LABEL!r} "
+                    f"an {REMOTE_ACTION_CLASS} grant for {operation.remote_label!r} "
                     f"({grant.decision})"
                 )
-        decision = context.engine.decide(action_class=ACTION_CLASS, label=ACTION_LABEL)
+        decision = context.engine.decide(action_class=ACTION_CLASS, label=operation.label)
     except ModelGateError:
         raise
     except Exception as exc:  # a gate that cannot decide has not allowed
         raise ModelGateError(f"model gate could not decide ({type(exc).__name__})") from exc
-    _record(context, decision=decision.decision, reason=_reason(backend, model, rendered, "policy"))
+    _record(context, call, decision=decision.decision, dest=rendered, gate="policy")
     if decision.decision != "allow":
         raise ModelBlockedError(
             f"model call blocked by policy: {decision.decision} ({decision.reason})"
         )
-    return transport(destination.url(_ENDPOINTS[backend]), {"model": model, **body}, timeout)
+    return transport(destination.url(call.endpoint), {"model": call.model, **body}, timeout)
 
 
-def _validate_configuration(generator: OllamaGenerator | LlamaCppGenerator) -> None:
+def _validate_configuration(client: _Client) -> None:
     """Construction-time checks. Records nothing: no call has been attempted yet."""
-    if not isinstance(generator.context, ModelContext):
-        raise ModelGateError("a generator needs a ModelContext (policy, audit, principal)")
-    _validate_model(generator.model)
-    _validate_timeout(generator.timeout)
-    _authorize_destination(_parse_destination(generator.host))
+    if not isinstance(client.context, ModelContext):
+        raise ModelGateError("a model client needs a ModelContext (policy, audit, principal)")
+    _validate_model(client.model)
+    _validate_timeout(client.timeout)
+    _authorize_destination(_parse_destination(client.host))
 
 
 class Generator(Protocol):
@@ -452,8 +546,7 @@ class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
         newurl: str,
     ) -> NoReturn:
         raise ValidationError(
-            f"generation request failed: refusing HTTP {code} redirect "
-            f"to {urlsplit(newurl).hostname!r}"
+            f"model request failed: refusing HTTP {code} redirect to {urlsplit(newurl).hostname!r}"
         )
 
 
@@ -498,17 +591,17 @@ def _urllib_transport(url: str, body: dict[str, object], timeout: float) -> dict
     except ValidationError:
         raise  # a refused redirect: already the right type and message
     except (OSError, http.client.HTTPException, ValueError, OverflowError) as exc:
-        raise ValidationError(f"generation request failed: {exc}") from exc
+        raise ValidationError(f"model request failed: {exc}") from exc
     if len(raw) > MAX_RESPONSE_BYTES:
-        raise ValidationError(f"generation response exceeds {MAX_RESPONSE_BYTES} bytes")
+        raise ValidationError(f"model response exceeds {MAX_RESPONSE_BYTES} bytes")
     if missing:
-        raise ValidationError(f"generation response truncated: {missing} bytes never arrived")
+        raise ValidationError(f"model response truncated: {missing} bytes never arrived")
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:  # JSONDecodeError, UnicodeDecodeError, int limit
-        raise ValidationError(f"generation response is not JSON: {type(exc).__name__}") from exc
+        raise ValidationError(f"model response is not JSON: {type(exc).__name__}") from exc
     if not isinstance(payload, dict):
-        raise ValidationError("generator returned a non-object payload")
+        raise ValidationError("model server returned a non-object payload")
     return payload
 
 
@@ -626,6 +719,96 @@ class LlamaCppGenerator:
         if not isinstance(parsed, dict):
             raise ValidationError("grammar-constrained output was not a JSON object")
         return parsed
+
+
+def _vector(raw: object, dimensions: int | None) -> list[float]:
+    """One returned embedding as finite floats, or raise :class:`ValidationError`.
+
+    ``json`` decodes ``NaN`` and ``Infinity``, and ``bool`` is an ``int``, so each
+    element is checked rather than passed to ``float``. Every vector of one ``embed``
+    call must have the same, bounded length.
+    """
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_EMBED_DIMENSIONS:
+        raise ValidationError("embedder returned a missing, empty or oversized vector")
+    if dimensions is not None and len(raw) != dimensions:
+        raise ValidationError("embedder returned vectors of differing dimensions")
+    vector: list[float] = []
+    for value in raw:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValidationError("embedder returned a non-numeric vector element")
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValidationError("embedder returned a non-finite vector element")
+        vector.append(number)
+    return vector
+
+
+@dataclass(kw_only=True)
+class OllamaEmbedder:
+    """Embedding backend backed by a local Ollama instance, behind the model gate.
+
+    Every request goes through :func:`_send_gated` under the label ``llm:embed``:
+    the destination is parsed as an IP literal at construction **and again at every
+    request**, the policy engine decides, one audit record is written
+    (``action="model:llm:embed"``), and only then is anything sent. There is no
+    ``allowed_hosts`` field: the loopback set is :data:`LOOPBACK` and no caller can
+    widen it. Texts are sent :data:`MAX_EMBED_BATCH` at a time to Ollama's batch
+    endpoint, so one record covers one request of up to that many texts.
+
+    Fails closed: a gate refusal raises :class:`ModelGateError`, and a transport
+    failure, a response whose vector count does not match the batch, or a vector that
+    is empty, oversized, ragged or not finite raises :class:`ValidationError`. It
+    never returns a partial result or a zero vector. No embedding input, vector,
+    digest, length or count is written to the audit chain.
+
+    Args:
+        context: The policy engine, audit chain and principal every request is
+            decided and recorded under. Required; there is no default.
+        host: Base URL of the Ollama server: an http(s) URL naming an IP literal.
+        model: Embedding model name (e.g. ``nomic-embed-text``).
+        timeout: Per-socket-operation timeout in seconds, not a bound on the whole request.
+        transport: Injectable HTTP seam (defaults to stdlib urllib, no proxy, no
+            redirect, bounded read). It is reached only through :func:`_send_gated`.
+    """
+
+    context: ModelContext
+    host: str = DEFAULT_HOST
+    model: str = DEFAULT_EMBED_MODEL
+    timeout: float = 30.0
+    transport: Transport = field(default=_urllib_transport)
+
+    def __post_init__(self) -> None:
+        _validate_configuration(self)
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Return one embedding vector per input text (order preserved).
+
+        Every text is validated before the first request, so a bad input late in
+        the sequence cannot leave earlier batches already sent.
+        """
+        if isinstance(texts, str):
+            raise ValidationError("texts must be a sequence of strings, not one string")
+        items = list(texts)
+        for text in items:
+            if not isinstance(text, str):
+                raise ValidationError("each input must be a string")
+            if len(text) > MAX_EMBED_TEXT_CHARS:
+                raise ValidationError(
+                    f"an embedding input exceeds {MAX_EMBED_TEXT_CHARS} characters"
+                )
+        vectors: list[list[float]] = []
+        dimensions: int | None = None
+        for start in range(0, len(items), MAX_EMBED_BATCH):
+            batch = items[start : start + MAX_EMBED_BATCH]
+            payload = _send_gated(self, backend="ollama", body={"input": batch}, operation=_EMBED)
+            returned = payload.get("embeddings") if isinstance(payload, dict) else None
+            if not isinstance(returned, list) or len(returned) != len(batch):
+                raise ValidationError("embedder returned no 'embeddings' matching the request")
+            for raw in returned:
+                vector = _vector(raw, dimensions)
+                dimensions = len(vector)
+                vectors.append(vector)
+        return vectors
 
 
 @dataclass(frozen=True, slots=True)

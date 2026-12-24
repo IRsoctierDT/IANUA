@@ -92,8 +92,11 @@ chunk. No network, fully reproducible — this is what the agent pipeline uses b
 ### 4.3 Opt-in semantic scoring with fallback
 
 `_semantic_scores()` embeds the query and every chunk via the local `OllamaEmbedder` and ranks
-by cosine similarity. If the embedder fails closed (Ollama unreachable), `retrieve()` catches
-the `ValidationError` and **falls back to lexical** — the caller never sees a failure.
+by cosine similarity. The embedder is behind the model gate, so the agent is built with a
+`model_context` (policy, audit chain, caller) and each request is decided and recorded. If
+the embedder fails closed (Ollama unreachable, or the policy does not allow the request),
+`retrieve()` catches the `ValidationError` and **falls back to lexical** — the caller never
+sees a failure.
 
 ### 4.4 Aggregate to cited references
 
@@ -124,7 +127,8 @@ For the query `brute force authentication failure credential access`, the top re
 **ATT&CK Enterprise overview** (score 0.67) — exactly the framework context a T1110 finding
 should cite — followed by SOC fundamentals and the OWASP Top 10. Each result carries its
 **source file** and a snippet, so the [Incident Report Agent](./incident-report-agent.md) can
-render them as cited **Knowledge Base References**. Switching to `mode="semantic"` re-ranks by
+render them as cited **Knowledge Base References**. Switching to `mode="semantic"` (with a
+`model_context`) re-ranks by
 embedding similarity when Ollama is running, and silently falls back to this lexical output when
 it isn't.
 
