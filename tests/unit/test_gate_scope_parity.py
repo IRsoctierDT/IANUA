@@ -41,6 +41,7 @@ PACKAGES = {
     "scripts",
     "compliance",
     "sli",
+    "cli",
 }
 MYPY_SCOPE = {
     "agents",
@@ -58,6 +59,7 @@ MYPY_SCOPE = {
     "rag",
     "compliance",
     "sli",
+    "cli",
 }
 COVERAGE_SCOPE = {
     "agents",
@@ -75,6 +77,7 @@ COVERAGE_SCOPE = {
     # Everything importable. dashboard/app.py and dashboard/pages/* are omitted
     # in [tool.coverage.run] because a Streamlit script executes on import.
     "dashboard",
+    "cli",
 }
 # Bandit covers the packages that parse untrusted or externally influenced
 # input (agent pipeline, corpus loaders, operational scripts, MCP surface).
@@ -92,20 +95,17 @@ BANDIT_SCOPE = {
     "sli",
     # The access gate, and the only package that renders untrusted values.
     "dashboard",
+    # Operator entry points: they read a named log file and echo it to a terminal.
+    "cli",
 }
 
 #: Top-level directories holding Python that are deliberately outside
 #: :data:`PACKAGES`, each with the reason. The point of naming them is that
 #: ``test_every_python_directory_is_accounted_for`` then fails for a directory
-#: nobody decided about — which is how ``cli/`` came to be in no gate at all.
+#: nobody decided about — which is how ``cli/`` came to be in no gate at all,
+#: and stayed listed here, with its reason, until it was typed, tested and moved
+#: into :data:`PACKAGES` and every scope above.
 UNGATED = {
-    # Pre-charter entry points to the orchestrator: untyped (``def main():``).
-    # The egress they reach is gated now (agents/tools/llm.py decides and
-    # records every model call, and both modules supply the context), so what
-    # is left is annotating them and bringing them into the lint, type and
-    # coverage scopes. That is the later phase docs/PRODUCTION_SOC_PLAN.md
-    # names — still a recorded decision, not a silent omission.
-    "cli",
     # The test suite is type-checked (it is in MYPY_SCOPE) but is not a
     # shipped package, so it is not in PACKAGES or the coverage source.
     "tests",

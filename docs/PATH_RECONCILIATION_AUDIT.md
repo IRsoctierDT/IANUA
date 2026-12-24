@@ -243,10 +243,12 @@ Disambiguate the two near-homograph pairs explicitly: `dashboard/` (the real Str
 vs `dashboards/` (one concept doc), and `.github/workflows/` (CI) vs `workflows/` (one operator
 doc). Also drop the mapped-but-absent `data/` entry.
 
-`cli/` holds documented user entry points yet sits outside mypy, bandit, coverage and
-`packages.find` — annotate both `def main() -> None:`, decide `__init__.py` vs
-`[project.scripts]`, and add smoke tests **in the same commit** as any `COVERAGE_SCOPE` change or
-the 85% floor fails.
+`cli/` holds documented user entry points and, when this audit was written, sat outside mypy,
+bandit, coverage and `packages.find`. **Done 2026-12-23:** both modules are annotated, `cli/` has
+an `__init__.py` (no `[project.scripts]` entry was added), its tests landed in the same change as
+the `COVERAGE_SCOPE` edit, and it is in every scope `tests/unit/test_gate_scope_parity.py` pins.
+The rest of this stage (the three layout maps, the §8 pointer) is not done by that change, except
+that AGENTS.md §4 now lists `cli/`.
 
 Then AGENTS.md §8 stage 2: replace its restated six-package "full scope" with a pointer to §7 —
 **after** 1.3, so §7 is correct before anything defers to it.
