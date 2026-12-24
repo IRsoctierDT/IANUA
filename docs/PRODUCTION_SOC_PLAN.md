@@ -500,8 +500,9 @@ an outage on the operator's own infrastructure.
 
 ## Found during Stage 3, not yet addressed
 
-**Status, 2026-12-06: the model path is gated; `cli/` is still outside the quality
-gates.** What follows is the original finding, what closed it, and what remains.
+**Status, 2026-12-23: the model path is gated (2026-12-06) and `cli/` is inside the
+quality gates (2026-12-23).** What follows is the original finding, what closed it, and
+what remains.
 
 **The finding.** The Stage 3 survey established that the repository's actual shipped call
 path was ungated and unaudited: `cli/run_incident.py` → `agents/orchestrator_agent.py` →
@@ -558,16 +559,19 @@ control rather than control.
   `127.0.0.1`; `dashboard/system_health.py` runs `ollama list`, whose client reads
   `OLLAMA_HOST` itself. A remote embedding host needs its own grant, `llm:embed-remote`,
   and does not share `llm:remote`: the owner decided that on 2026-12-23.
-- **`cli/` is still in no quality gate** — not `packages.find.include`, not mypy, not
-  coverage, not bandit. `tests/unit/test_gate_scope_parity.py` asserted the canonical
-  set against each config surface but never asserted that every top-level directory
-  containing `.py` is *in* that set, so `cli/` was ungated by omission rather than by
-  decision. **Half-closed in Stage 4:** the parity test now asserts that every top-level
-  directory holding Python is either in a gate scope or in a named `UNGATED` set with its
-  reason, so a new package cannot repeat this silently. `cli/` is still listed there.
-  Its two modules now supply a model context, a `--caller` and an audit chain, and are
-  exercised end to end by the model-gate tests, but they are still untyped
-  (`def main():`) and unlinted by the gates. Bringing them into scope is a later phase.
+- **Closed 2026-12-23: `cli/` was in no quality gate.** It was not in
+  `packages.find.include`, mypy, coverage or bandit, by omission rather than by decision:
+  `tests/unit/test_gate_scope_parity.py` asserted the canonical set against each config
+  surface but never that every top-level directory containing `.py` was *in* that set.
+  Stage 4 made the omission a named `UNGATED` entry. It is now removed from `UNGATED` and
+  is in `PACKAGES` and every scope the parity test pins: setuptools, mypy (`pyproject.toml`,
+  `ci.yml`, `release.yml`, pre-commit, AGENTS.md §7 and §8), bandit (`ci.yml`, pre-commit,
+  AGENTS.md §7) and the coverage source. Both modules are fully annotated and their input
+  boundary is one module, `cli/_input.py`: a log file must be regular, bounded and UTF-8,
+  and every value echoed from a log is escaped for the terminal.
+  `tests/security/test_cli_input_boundary.py` holds it. **Not covered:** a symlink at the
+  log file is followed (the operator names the path; the no-symlink rule is `collect/`'s),
+  and the report path is still the orchestrator's default under the working directory.
 
 ## Risks
 
