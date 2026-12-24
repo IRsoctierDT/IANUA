@@ -425,7 +425,7 @@ def test_ask_dials_direct(script: str, tmp_path: Path, monkeypatch: pytest.Monke
         monkeypatch.setenv(key, f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setenv("no_proxy", "")  # an empty lowercase value overrides NO_PROXY
     _Redirector.hits.clear()
-    with pytest.raises(SystemExit, match="generation request failed"):
+    with pytest.raises(SystemExit, match="model request failed"):
         runpy.run_path(str(_SCRIPTS / script), run_name="__main__")
     server.shutdown()
     assert _Redirector.hits == ["/api/generate"], "proxied (absolute-form target) or redirected"

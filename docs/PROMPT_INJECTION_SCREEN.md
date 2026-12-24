@@ -207,7 +207,7 @@ python scripts/audit_verify.py --log data/rag/screen_audit.log
 
 - **Default chain** for the KB scripts is `data/rag/screen_audit.log` (gitignored lab
   data), which now also holds the model gate's `model:llm:generate` records for the same
-  run. `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain, and
+  run, and the `model:llm:embed` records `scripts/rag_cli.py` writes by default. `OrchestratorAgent(screen_audit=AuditLogger(...))` sets the narrative's chain, and
   `OrchestratorAgent(model_context=...)` uses the context's chain for both the screen and
   the model gate. `cli/` and the dashboard default to `data/agents/audit.log`. With
   neither, the narrative is still screened but nothing is recorded, and no model is called.

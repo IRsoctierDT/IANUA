@@ -709,8 +709,13 @@ def test_the_cli_refuses_a_caller_that_is_not_audit_safe(
 
 
 # ============================================================== whole-tree guards
-_CONSTRUCTORS = frozenset({"OllamaGenerator", "LlamaCppGenerator", "resolve_generator"})
+_CONSTRUCTORS = frozenset(
+    {"OllamaGenerator", "LlamaCppGenerator", "resolve_generator", "OllamaEmbedder"}
+)
 _LLM_MODULE = "agents.tools.llm"
+#: Modules a constructor can be imported from. ``rag/embeddings.py`` re-exports the
+#: embedder, so an import from there is followed like one from ``llm`` itself.
+_GATED_MODULES = frozenset({_LLM_MODULE, "rag.embeddings"})
 #: Directories under the repository root that are not shipped code.
 _NOT_SHIPPED = frozenset({"tests", "node_modules"})
 
@@ -754,7 +759,7 @@ def _contextless_constructions(source: str) -> list[int]:
     tree = ast.parse(source)
     names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == _LLM_MODULE:
+        if isinstance(node, ast.ImportFrom) and node.module in _GATED_MODULES:
             names.update(a.asname or a.name for a in node.names if a.name in _CONSTRUCTORS)
             if any(a.name == "*" for a in node.names):
                 names.update(_CONSTRUCTORS)
@@ -811,6 +816,8 @@ def test_no_shipped_module_builds_a_generator_without_a_context() -> None:
     sources = _shipped_sources()
     assert any(name.startswith("cli/") for name in sources), "cli/ is not in the walked tree"
     assert "agents/tools/llm.py" in sources and "dashboard/app.py" in sources
+    for name in ("rag/embeddings.py", "scripts/rag_cli.py", "agents/knowledge_base_agent.py"):
+        assert name in sources, f"{name} is not in the walked tree"
     offenders = {
         name: lines
         for name, path in sources.items()
@@ -838,6 +845,23 @@ def test_the_construction_guard_fires_on_planted_sources() -> None:
         "from-package alias": "from agents.tools import llm as m\ng = m.LlamaCppGenerator()\n",
         "star import": "from agents.tools.llm import *\ng = OllamaGenerator()\n",
         "aliased resolver": ("from agents.tools.llm import resolve_generator as r\ng = r()\n"),
+        "embedder, no context": "from rag.embeddings import OllamaEmbedder\ne = OllamaEmbedder()\n",
+        "embedder, none": (
+            "from rag.embeddings import OllamaEmbedder\ne = OllamaEmbedder(context=None)\n"
+        ),
+        "embedder from llm": (
+            "from agents.tools.llm import OllamaEmbedder\ne = OllamaEmbedder(model='m')\n"
+        ),
+        "embedder aliased": "from rag.embeddings import OllamaEmbedder as E\ne = E(model='m')\n",
+        "embedder, module alias": "import rag.embeddings as r\ne = r.OllamaEmbedder()\n",
+        "embedder or-default": (
+            "from rag.embeddings import OllamaEmbedder\ne = injected or OllamaEmbedder()\n"
+        ),
+        "embedder partial": (
+            "from rag.embeddings import OllamaEmbedder\n"
+            "import functools\nmake = functools.partial(OllamaEmbedder, model='m')\n"
+        ),
+        "embedder kwargs": "from rag.embeddings import OllamaEmbedder\ne = OllamaEmbedder(**o)\n",
     }
     for label, source in bad.items():
         assert _contextless_constructions(source), f"the guard missed: {label}"
@@ -848,6 +872,12 @@ def test_the_construction_guard_fires_on_planted_sources() -> None:
         "module alias": "import agents.tools.llm as m\ng = m.OllamaGenerator(context=ctx)\n",
         "aliased import": "from agents.tools.llm import OllamaGenerator as G\ng = G(context=c)\n",
         "annotation only": head + "def f(g: OllamaGenerator) -> LlamaCppGenerator | None: ...\n",
+        "embedder with context": (
+            "from rag.embeddings import OllamaEmbedder\ne = OllamaEmbedder(context=ctx, model='m')\n"
+        ),
+        "embedder aliased, with context": (
+            "from rag.embeddings import OllamaEmbedder as E\ne = E(context=ctx)\n"
+        ),
         "unrelated": "def generate(x):\n    return x\n",
     }
     for label, source in good.items():

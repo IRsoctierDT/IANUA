@@ -104,6 +104,7 @@ fails to load rather than matching everything.
 | `PEP-TOOL-GATE` | `agents/tools/guarded.py::enforce`: `action="tool:<name>"`, actor suffixed `[report-only]` in report mode | action prefix `tool:` | `allow`→allowed · `deny`→blocked · `require_approval`→held |
 | `PEP-EXEC-APPROVAL` | `agents/policies/execution_approval.py::authorize`: actor `approval` (refusal) or `approval/<id>` (accepted), class `containment` | actor exact/prefix, class `containment`, excluding the `containment:`, `model:`, `sandbox:` and `tool:` actions other writers use | `allow`→allowed · `deny`→blocked |
 | `PEP-MODEL-GATE` | `agents/tools/llm.py::_send_gated`: one record per attempted model call, action `model:llm:generate`, class `model_inference`, actor the caller's principal; no report-only mode | action exact, class exact | `allow`→allowed · `deny`→blocked · `require_approval`→held |
+| `PEP-EMBED-GATE` | `agents/tools/llm.py::_send_gated`: one record per attempted embedding request (up to 8 texts each), action `model:llm:embed`, class `model_inference`, actor the caller's principal; no report-only mode | action exact, class exact | `allow`→allowed · `deny`→blocked · `require_approval`→held |
 | `PEP-PROMPT-INJECTION` | `agents/policies/injection_screen.py::screen`: one record per segment, action `screen:prompt_injection.direct` or `.indirect`, class `read_only`, actor suffixed `[report-only]` in report mode | action exact (both channels), any class; reads its reasons with the `injection_screen` grammar (§3.3), which refuses any class but `read_only` | `allow`→allowed · `deny`→withheld |
 
 A statement lists only the outcomes its rule declares. The approval gate cannot hold an
@@ -129,6 +130,15 @@ reasons reaches a statement. A `deny` is a deny-list label, a re-gated class, or
 destination that is not loopback or a declared lab host; a `require_approval` is a
 re-gated class or a non-loopback host with no `llm:remote` grant. The counts do not say
 which.
+
+`PEP-EMBED-GATE` (added 2026-12-23) is the same writer under the embedder's own action,
+`model:llm:embed`, so embedding requests and text-generation calls are counted apart and
+no record matches both rules. It declares no reason grammar for the same reason. Its
+count is of **requests**, not of texts: one request carries up to 8 texts. A `deny` is the
+deny-list label `llm:embed`, a re-gated class, or a refused destination; a
+`require_approval` is a re-gated class or a non-loopback host with no `llm:embed-remote`
+grant. The approval rule's `model:` exclusion covers this action too, and a security test
+asserts it.
 
 **Deliberately not mapped:** the MCP sandbox (`mcp/sandbox`). It records `decision="deny"`
 for a non-zero exit code, a timeout or a missing runtime. Those are execution failures, not
