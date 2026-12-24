@@ -5,6 +5,9 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **`pip` 26.2.1 → 26.3.1** in `uv.lock` (owner request). `pip` is a transitive dependency of
+  `pip-audit`, so this changes the audit tooling's installer and nothing the platform imports.
+  Both pip locks and the SBOM are regenerated; no other package moved.
 - **A daily check now fails when an auto-merge Dependabot pull request is stuck.**
   `.github/workflows/dependabot-stuck.yml` runs `scripts/check_dependabot_stuck.py` once a day
   with a read-only token and fails if a `dev-toolchain` or `actions-all` pull request has been
