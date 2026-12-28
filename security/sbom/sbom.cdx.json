@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:4fe3b73e-8e13-54bb-8783-f734d78b5014",
+  "serialNumber": "urn:uuid:3b6fb17c-d231-5920-8c38-dd6282dc56c7",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-24T05:20:08Z",
+    "timestamp": "2026-12-28T08:45:01Z",
     "tools": {
       "components": [
         {
@@ -308,11 +308,11 @@
       "purl": "pkg:pypi/hyperframe@6.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/hypothesis@6.177.1",
+      "bom-ref": "pkg:pypi/hypothesis@6.179.0",
       "name": "hypothesis",
       "type": "library",
-      "version": "6.177.1",
-      "purl": "pkg:pypi/hypothesis@6.177.1"
+      "version": "6.179.0",
+      "purl": "pkg:pypi/hypothesis@6.179.0"
     },
     {
       "bom-ref": "pkg:pypi/identify@2.6.19",
@@ -1057,7 +1057,7 @@
           "ref": "pkg:pypi/pillow@13.0.0"
         }
       ],
-      "bom-ref": "BomRef.2768501102997192.6753354392696438",
+      "bom-ref": "BomRef.3111394464981686.005846305486105208",
       "description": "### Summary ImageMath's integer divide and modulo operators guard against a zero divisor but not against `INT32_MIN` divided by `-1`, which overflows and raises a hardware divide exception. A mode-`I` image carrying `INT32_MIN` is obtainable from a crafted TIFF, so an application that runs an ImageMath divide or modulo against a `-1` operand can be crashed.  ### Details The macros check only `v2 != 0`:  - `src/_imagingmath.c:86` for `DIV_I` - `src/_imagingmath.c:89` for `MOD_I` - `src/_imagingmath.c:125-126` instantiate them over `INT32`  `INT32_MIN % -1` and `INT32_MIN / -1` overflow and trap. Mode `I` (signed 32-bit) comes from a TIFF with `SampleFormat=2` and `BitsPerSample=32`:  - `src/PIL/TiffImagePlugin.py:198`  ### PoC ```python from PIL import Image, ImageMath  # Mode \"I\" holds signed 32-bit pixels and is producible from a crafted TIFF. a = Image.new(\"I\", (1, 1)); a.putpixel((0, 0), -2147483648)   # INT32_MIN b = Image.new(\"I\", (1, 1)); b.putpixel((0, 0), -1) ImageMath.lambda_eval(lambda args: args[\"a\"] % args[\"b\"], a=a, b=b) ```  Run it: ``` $ python 06_poc.py Floating point exception (core dumped) ```  Observed on a source build of commit `3e2ab96`.  Under AddressSanitizer: ``` ==ERROR: AddressSanitizer: FPE on unknown address (pc ... in mod_I)     #0 mod_I    src/_imagingmath.c:126     #1 _binop   src/_imagingmath.c:247 SUMMARY: AddressSanitizer: FPE src/_imagingmath.c:126 in mod_I ``` Line 126 is the `BINOP(mod_I, MOD_I, INT32)` instantiation of the `MOD_I` macro from line 89.  ### Impact CWE-190 leading to SIGFPE. Any application that performs an ImageMath divide or modulo with a `-1` operand on pixels from an untrusted mode-`I` image is crashed.",
       "id": "CVE-2026-137940",
       "recommendation": "Upgrade"
