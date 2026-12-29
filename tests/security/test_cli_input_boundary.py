@@ -10,8 +10,9 @@ log line went to the terminal raw.
 
 Four properties, each asserted through the shipped ``main``:
 
-* **A refusal does no work.** Each refused input exits non-zero before an
+* **A refusal does no work.** Each refused input exits ``2`` before an
   orchestrator is built, so no report, no audit record and no ``data/`` tree.
+  The message goes to standard error and nothing is printed to standard output.
 * **A file is regular, bounded and UTF-8**, checked on the descriptor that is
   then read.
 * **Nothing from the log reaches the terminal raw**, on the success path or in
@@ -24,7 +25,10 @@ Four properties, each asserted through the shipped ``main``:
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import os
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -70,11 +74,31 @@ def real_orchestrator(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(module, "OrchestratorAgent", OrchestratorAgent)
 
 
-def _refused(module: ModuleType, argv: list[str], match: str) -> None:
-    with pytest.raises(SystemExit, match=match) as caught:
+def _refusal(module: ModuleType, argv: list[str]) -> str:
+    """Run ``main`` on input that must be refused and return what it wrote to stderr.
+
+    Asserts the exit status is exactly ``2``, that standard output stayed
+    empty, and that the run left nothing behind.
+    """
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(err),
+        pytest.raises(SystemExit) as caught,
+    ):
         module.main(argv)
-    assert caught.value.code not in (0, None)
+    assert caught.value.code == _input.EXIT_REFUSED == 2
+    assert out.getvalue() == "", "a refusal wrote to standard output"
     assert not Path("data").exists(), "a refused run left files behind"
+    message = err.getvalue()
+    assert message.startswith("error: ") and message.endswith("\n")
+    assert message.count("\n") == 1, "a refusal is one line"
+    return message
+
+
+def _refused(module: ModuleType, argv: list[str], match: str) -> None:
+    message = _refusal(module, argv)
+    assert re.search(match, message), message
 
 
 # ------------------------------------------------------------------ the file
@@ -106,7 +130,7 @@ def test_a_character_device_is_refused(module: ModuleType) -> None:
 def test_a_symlink_to_a_directory_is_refused(module: ModuleType, tmp_path: Path) -> None:
     link = tmp_path / "link.log"
     link.symlink_to(tmp_path, target_is_directory=True)
-    _refused(module, ["--file", str(link)], "not a regular file")
+    _refused(module, ["--file", str(link)], "is a symbolic link")
 
 
 @pytest.mark.parametrize(
@@ -166,13 +190,48 @@ def test_a_path_that_names_nothing_is_refused(raw: str) -> None:
         _input.read_log_file(raw, max_bytes=64)
 
 
-def test_a_symlink_to_a_regular_file_is_followed(tmp_path: Path) -> None:
-    """Deliberate, and pinned so that changing it is a decision: see ``cli/_input.py``."""
+@pytest.mark.parametrize("module", _ENTRY_POINTS, ids=_IDS)
+def test_a_symlink_to_a_regular_file_is_refused(module: ModuleType, tmp_path: Path) -> None:
+    """Followed until 2026-12-29. The target is valid input; the link is still refused."""
     target = tmp_path / "real.log"
     target.write_text(_SSH, encoding="utf-8")
     link = tmp_path / "link.log"
     link.symlink_to(target)
-    assert _input.read_log_file(str(link), max_bytes=1024) == _SSH
+    _refused(module, ["--file", str(link)], "is a symbolic link")
+    assert _input.read_log_file(str(target), max_bytes=1024) == _SSH
+
+
+def test_a_dangling_symlink_is_refused_as_a_link(tmp_path: Path) -> None:
+    link = tmp_path / "link.log"
+    link.symlink_to(tmp_path / "absent.log")
+    with pytest.raises(_input.InputRefused, match="is a symbolic link"):
+        _input.read_log_file(str(link), max_bytes=1024)
+
+
+def test_a_symlinked_parent_directory_is_still_read(tmp_path: Path) -> None:
+    """Only the final component is checked: ``/var/log`` is a link on several systems."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "one.log").write_text(_SSH, encoding="utf-8")
+    (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+    assert _input.read_log_file(str(tmp_path / "alias" / "one.log"), max_bytes=1024) == _SSH
+
+
+def test_the_open_itself_refuses_the_link() -> None:
+    """``O_NOFOLLOW`` on the one ``os.open``: a check before the open could be raced."""
+    tree = ast.parse(Path(_input.__file__).read_text(encoding="utf-8"))
+    opens = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "open"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "os"
+    ]
+    assert len(opens) == 1
+    flags = {n.attr for n in ast.walk(opens[0].args[1]) if isinstance(n, ast.Attribute)}
+    assert "O_NOFOLLOW" in flags
 
 
 # ------------------------------------------------------------- the log text
@@ -216,15 +275,51 @@ def test_the_input_is_validated_before_the_caller(module: ModuleType, tmp_path: 
     _refused(module, ["--file", str(log), "--caller", "a|b"], "^error: ")
 
 
+# ------------------------------------------------------------ the exit code
+
+
+def test_no_input_at_all_is_a_refusal_not_a_failure() -> None:
+    _refused(run_incident, [], "Provide either --log or --file")
+
+
+@pytest.mark.parametrize("module", _ENTRY_POINTS, ids=_IDS)
+def test_an_unusable_policy_bundle_is_a_refusal(module: ModuleType, tmp_path: Path) -> None:
+    """The context is refused with the same status as the input: nothing ran."""
+    log = tmp_path / "one.log"
+    log.write_text(_SSH, encoding="utf-8")
+    _refused(module, ["--file", str(log), "--policy", str(tmp_path / "absent.json")], "^error: ")
+
+
+def test_refuse_is_the_only_exit_an_entry_point_writes() -> None:
+    """A bare ``SystemExit("text")`` exits 1; neither entry point may raise one."""
+
+    def offenders(source: str) -> list[int]:
+        return [
+            node.lineno
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Name) and node.id in {"SystemExit", "exit", "quit"}
+        ] + [
+            node.lineno
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Attribute) and node.attr in {"exit", "_exit"}
+        ]
+
+    assert offenders("raise SystemExit('error: no')\n") == [1]
+    assert offenders("import sys\nsys.exit(1)\n") == [2]
+    assert offenders("import os\nos._exit(1)\n") == [2]
+    for module in _ENTRY_POINTS:
+        assert module.__file__ is not None
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        assert offenders(source) == [], module.__name__
+
+
 # ------------------------------------------------------------- the terminal
 _HOSTILE = "\x1b[2J\x1b[Hok\r"
 
 
 @pytest.mark.parametrize("module", _ENTRY_POINTS, ids=_IDS)
 def test_a_refusal_does_not_echo_the_path_raw(module: ModuleType, tmp_path: Path) -> None:
-    with pytest.raises(SystemExit) as caught:
-        module.main(["--file", str(tmp_path / f"{_HOSTILE}.log")])
-    message = str(caught.value.code)
+    message = _refusal(module, ["--file", str(tmp_path / f"{_HOSTILE}.log")])
     assert "\x1b" not in message and "\r" not in message
     assert "\\x1b[2J" in message, "the hostile name was dropped, not escaped"
 

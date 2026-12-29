@@ -5,6 +5,18 @@ All notable changes to this project. Versions correspond to git tags.
 ## Unreleased
 
 ### Added
+- **Both `cli/` entry points now exit `2` on a refusal, and refuse a symlinked log file.**
+  A refused argument, log, caller, policy bundle or audit chain used to exit `1` with the
+  message as the exit value; it now writes one `error:` line to standard error and exits
+  `2`, the status `argparse` and the `scripts/` CLIs already use, so a scheduler can tell a
+  refused input from a failure during the run. `--file` naming a symbolic link is refused by
+  `O_NOFOLLOW` on the open itself, where the link used to be followed; a symlinked parent
+  directory is still read. **This reverses the choice recorded on 2026-12-23**, and an
+  operator who passed a link must now name its target.
+- **`AGENTS.md` §7.1 gives the dependency audit as CI runs it**,
+  `python scripts/pip_audit_gate.py`, in place of bare `pip-audit`, which audits the
+  installed environment and does not read `security/pip-audit-ignores.json`.
+  `DESIGN.md` §4 gains the `cli/` row it never had.
 - **`AGENTS.md` no longer says the repository is private.** Measured on 2026-12-24, the
   GitHub API reports it public and an anonymous request reads it; `ci.yml`'s attestation
   steps, which skip on a private repository, were skipped on `main` on 2026-12-15 and ran on

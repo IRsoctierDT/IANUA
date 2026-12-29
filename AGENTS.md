@@ -1252,8 +1252,14 @@ ruff format --check .
 # Coverage threshold — new logic must not lower it
 python -m pytest --cov=agents --cov=scripts --cov-report=term-missing --cov-fail-under=85
 
-# Dependency vulnerability scan (SCA)
-pip-audit
+# Dependency vulnerability scan (SCA) — the committed lock, as CI's Security
+# job and the daily scan run it. NOT bare `pip-audit`, which audits whatever is
+# installed in the current environment and knows nothing of
+# `security/pip-audit-ignores.json`: an advisory the owner accepted there (one
+# package version, 30 days at most, a guard string) would be reported locally
+# and pass in CI. The script adds one `--ignore-vuln` per unexpired entry and
+# exits 2, without auditing, if an entry is expired, stale or malformed.
+python scripts/pip_audit_gate.py
 
 # Secret scanning — fail the build on any detected credential.
 #

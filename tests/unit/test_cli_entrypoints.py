@@ -55,9 +55,11 @@ def test_run_incident_analyses_a_log_file(
     assert _REPORT.is_file()
 
 
-def test_run_incident_needs_a_log() -> None:
-    with pytest.raises(SystemExit, match="Provide either --log or --file"):
+def test_run_incident_needs_a_log(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
         run_incident.main([])
+    assert caught.value.code == 2
+    assert "Provide either --log or --file" in capsys.readouterr().err
     assert not Path("data").exists()
 
 
@@ -88,11 +90,15 @@ def test_batch_of_an_empty_file_processes_nothing_and_completes(
 
 
 @pytest.mark.parametrize("main", [run_incident.main, batch_run_incidents.main])
-def test_an_unusable_policy_bundle_stops_the_run(main: Main, tmp_path: Path) -> None:
+def test_an_unusable_policy_bundle_stops_the_run(
+    main: Main, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     log = tmp_path / "one.log"
     log.write_text(_SSH + "\n", encoding="utf-8")
-    with pytest.raises(SystemExit, match=r"^error: "):
+    with pytest.raises(SystemExit) as caught:
         main(["--file", str(log), "--policy", str(tmp_path / "absent.json")])
+    assert caught.value.code == 2
+    assert capsys.readouterr().err.startswith("error: ")
     assert not _REPORT.exists(), "a report was written under no policy"
 
 
