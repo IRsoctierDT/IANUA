@@ -25,6 +25,7 @@ from cli._input import (
     check_log_text,
     model_context,
     read_log_file,
+    refuse,
     shown,
 )
 
@@ -45,7 +46,7 @@ def _log_text(args: argparse.Namespace) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse ``argv`` (default: the process arguments), run the workflow, print a summary.
 
-    Exits non-zero through :class:`SystemExit`, having built no agent and
+    Exits ``2`` (:func:`cli._input.refuse`), having built no agent and
     written nothing, if the input or the caller is refused.
     """
     parser = argparse.ArgumentParser(
@@ -57,11 +58,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if not args.log and not args.file:
-        raise SystemExit("Provide either --log or --file")
+        refuse("Provide either --log or --file")
     try:
         log_text = _log_text(args)
     except InputRefused as exc:
-        raise SystemExit(f"error: {exc}") from exc
+        refuse(str(exc))
 
     agent = OrchestratorAgent(model_context=model_context(args))
     result = agent.process_log(log_text)

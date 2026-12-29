@@ -697,14 +697,19 @@ def test_the_cli_supplies_a_context_and_an_explicit_caller(
 
 @pytest.mark.parametrize("script", ["run_incident.py", "batch_run_incidents.py"])
 def test_the_cli_refuses_a_caller_that_is_not_audit_safe(
-    script: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    script: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     log = tmp_path / "events.log"
     log.write_text("Failed password for root from 10.0.0.5 port 22 ssh2\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", [script, "--file", str(log), "--caller", "a|b"])
-    with pytest.raises(SystemExit, match="error"):
+    with pytest.raises(SystemExit) as caught:
         runpy.run_path(str(_REPO / "cli" / script), run_name="__main__")
+    assert caught.value.code == 2, "a refused caller exits 2, as every refused input does"
+    assert capsys.readouterr().err.startswith("error: ")
     assert not (tmp_path / "data").exists(), "work was done before the caller was validated"
 
 

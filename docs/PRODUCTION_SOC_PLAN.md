@@ -569,9 +569,10 @@ control rather than control.
   AGENTS.md §7) and the coverage source. Both modules are fully annotated and their input
   boundary is one module, `cli/_input.py`: a log file must be regular, bounded and UTF-8,
   and every value echoed from a log is escaped for the terminal.
-  `tests/security/test_cli_input_boundary.py` holds it. **Not covered:** a symlink at the
-  log file is followed (the operator names the path; the no-symlink rule is `collect/`'s),
-  and the report path is still the orchestrator's default under the working directory.
+  `tests/security/test_cli_input_boundary.py` holds it. A symlink at the log file was
+  followed until 2026-12-29 and is now refused by `O_NOFOLLOW` on the open; a refusal exits
+  `2`. **Not covered:** the report path is still the orchestrator's default under the
+  working directory.
 
 ## Risks
 
