@@ -6,8 +6,15 @@
 Everything an operator hands ``run_incident.py`` or ``batch_run_incidents.py``
 arrives here first: the caller, the audit and policy paths, a log string and a
 log file. Each is validated and a refusal raises :class:`InputRefused`, which
-the entry points turn into a non-zero exit before any agent is built. Nothing
-is repaired: an input that fails a rule is refused whole.
+the entry points turn into exit status ``2`` (:func:`refuse`) before any agent
+is built. Nothing is repaired: an input that fails a rule is refused whole.
+
+Exit codes of both entry points: ``0`` the run completed · ``2`` an argument,
+the log, the caller, the policy bundle or the audit chain was refused, and
+nothing was built or written. ``2`` is what ``argparse`` already uses for a
+bad argument and what the ``scripts/`` CLIs use for a refused input, so a
+scheduler can tell "you asked wrongly" from a failure during the run, which
+still surfaces as Python's own status ``1``.
 
 It is one module, not a helper in each script, because copies of a control
 drift (``scripts/_locking.py`` records the measured case).
@@ -18,9 +25,14 @@ Security considerations:
   check and every byte comes from that one descriptor, so the file checked is
   the file read. A directory, FIFO, socket or device is refused: ``/dev/zero``
   would otherwise be read until memory ran out, and a FIFO would block.
-* **A symlink is followed.** The operator names the path, and this is not the
-  collector (AGENTS.md section 5 applies its no-symlink rule to ``collect/``).
-  The type and size rules apply to the file the link reaches.
+* **A symlink at the log file is refused**, by ``O_NOFOLLOW`` on the open
+  itself, so there is no gap between a check and the read. The file an
+  operator names is then the file that is read, not whatever a link in a
+  shared or attacker-writable directory points at. Only the final component:
+  ancestor directories may be links, as ``/var/log`` legitimately is on
+  several systems (the rule ``collect/`` applies, AGENTS.md section 5). An
+  operator who means the target names the target. Before 2026-12-29 the link
+  was followed.
 * **Nothing here reaches a terminal raw.** Paths in refusal messages pass
   through :func:`scripts._terminal.printable`, and the entry points use the
   same function for every value they echo from a log.
@@ -31,9 +43,12 @@ Security considerations:
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import stat
+import sys
 from pathlib import Path
+from typing import NoReturn
 
 from agents.policies.bundle import DEFAULT_BUNDLE_PATH
 from agents.policies.principal import Principal, PrincipalError
@@ -57,8 +72,24 @@ MAX_BATCH_BYTES = 16 * 1024 * 1024
 MAX_BATCH_LINES = 10_000
 
 
+#: Exit status for a refused input; see the module docstring.
+EXIT_REFUSED = 2
+
+
 class InputRefused(ValueError):
     """An operator-supplied value failed validation. The message is terminal-safe."""
+
+
+def refuse(message: str) -> NoReturn:
+    """Write ``error: <message>`` to standard error and exit :data:`EXIT_REFUSED`.
+
+    Input: a message that is **already terminal-safe**: a fixed string, an
+    :class:`InputRefused` message, or text passed through ``printable``. It is
+    not escaped again here, because escaping twice would mangle a path that was
+    escaped once. Output: none; raises :class:`SystemExit`.
+    """
+    sys.stderr.write(f"error: {message}\n")
+    raise SystemExit(EXIT_REFUSED)
 
 
 def add_context_arguments(parser: argparse.ArgumentParser) -> None:
@@ -81,7 +112,7 @@ def model_context(args: argparse.Namespace) -> ModelContext:
     Output: an opened :class:`~agents.tools.llm.ModelContext`.
 
     ``--caller`` is explicit or absent; identity is never read from the
-    environment. Raises :class:`SystemExit` if the caller is not audit-safe or
+    environment. Exits :data:`EXIT_REFUSED` if the caller is not audit-safe or
     the policy bundle or audit chain is unusable; there is no fallback context.
     """
     try:
@@ -91,7 +122,7 @@ def model_context(args: argparse.Namespace) -> ModelContext:
             policy_path=args.policy,
         )
     except (PrincipalError, ModelGateError) as exc:
-        raise SystemExit(f"error: {printable(str(exc))}") from exc
+        refuse(printable(str(exc)))
 
 
 def check_log_text(text: str, *, max_bytes: int = MAX_LOG_BYTES) -> str:
@@ -117,19 +148,26 @@ def read_log_file(raw_path: str, *, max_bytes: int) -> str:
     ``Path.read_text`` returned it before this function existed.
 
     Validates ``raw_path`` and fails closed: raises :class:`InputRefused` if
-    the path is empty, missing or unreadable, is not a regular file, is larger
-    than ``max_bytes``, or is not UTF-8. The type and size checks and the read
-    use one descriptor. ``O_NONBLOCK`` is what lets a FIFO be opened, examined
+    the path is empty, missing or unreadable, is a symbolic link, is not a
+    regular file, is larger than ``max_bytes``, or is not UTF-8. The link, type
+    and size checks and the read use one descriptor. ``O_NONBLOCK`` is what lets a FIFO be opened, examined
     and refused instead of blocking; it has no effect on a regular file.
     """
     if not raw_path:
         raise InputRefused("the log file path is empty")
     label = printable(raw_path)
     try:
-        descriptor = os.open(raw_path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        descriptor = os.open(raw_path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
     except FileNotFoundError as exc:
         raise InputRefused(f"log file not found: {label}") from exc
     except (OSError, ValueError) as exc:  # ValueError: an embedded NUL
+        # ELOOP is what Linux and macOS answer for O_NOFOLLOW on a link; EMLINK
+        # is FreeBSD's. A real ancestor loop gives ELOOP too, and is refused
+        # under the same message, which is true of it as well.
+        if isinstance(exc, OSError) and exc.errno in (errno.ELOOP, errno.EMLINK):
+            raise InputRefused(
+                f"the log file is a symbolic link; name the file it points to: {label}"
+            ) from exc
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else "invalid path"
         raise InputRefused(f"the log file could not be opened: {label}: {reason}") from exc
     try:

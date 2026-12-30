@@ -24,6 +24,7 @@ from cli._input import (
     batch_lines,
     model_context,
     read_log_file,
+    refuse,
     shown,
 )
 
@@ -31,7 +32,7 @@ from cli._input import (
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse ``argv`` (default: the process arguments) and process each entry in order.
 
-    Exits non-zero through :class:`SystemExit`, having built no agent and
+    Exits ``2`` (:func:`cli._input.refuse`), having built no agent and
     written nothing, if the file or the caller is refused.
     """
     parser = argparse.ArgumentParser(
@@ -44,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         lines = batch_lines(read_log_file(args.file, max_bytes=MAX_BATCH_BYTES))
     except InputRefused as exc:
-        raise SystemExit(f"error: {exc}") from exc
+        refuse(str(exc))
 
     agent = OrchestratorAgent(model_context=model_context(args))
 
