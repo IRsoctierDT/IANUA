@@ -960,6 +960,38 @@ the whole of what is licensed:
   never the prompt, the response, a digest of either, or their lengths.** The prompt is
   built from telemetry; a digest of a low-entropy prompt is a dictionary oracle.
 
+- **The response bound is asserted in bytes read, because the error wording is
+  interpreter-dependent (2026-12-31).** The transport reads at most 64 KiB past
+  `MAX_RESPONSE_BYTES`, and the test for a hostile chunk size of `-1` asserted that by
+  matching the word "exceeds". On Ubuntu 24.04's system Python (3.12.3-1ubuntu0.19,
+  inside `requires-python`) that test failed, and the failure was the test's: measured
+  through the shipped transport with 64 MiB behind the `-1`, that interpreter read
+  **8,192 bytes** and raised `IncompleteRead`, while 3.11.18, 3.12.13 and 3.13.18 read
+  1,052,160 to 1,056,662 bytes and were stopped by the bound. The control held on all
+  four; the interpreter that failed the test read the least.
+
+  **The cause is a security backport, not the patch number, and it runs the opposite way
+  to the `ipaddress` drift above.** Ubuntu's package changelog names it: gh-150751,
+  "validate http.client Content-Length and chunk-size", which matches the size line
+  against RFC 9112's `1*HEXDIG` before `int()` sees it. Read from upstream's sources on
+  2026-12-31, that check is on the `3.12`, `3.13`, `3.14` and `main` branches and in
+  **none** of the release tags `v3.12.3`, `v3.12.13` to `v3.12.16`, `v3.13.18`,
+  `v3.14.6` and `v3.14.7`; it is absent from the `3.11` branch and `v3.11.18`. So the
+  distribution's 3.12.3 is ahead of CI's 3.12.16 here, `sys.version_info` cannot answer
+  which behaviour is present, and CI, which installs the latest 3.12 patch, would have
+  turned red on the old assertion at the first upstream release to carry the check
+  without a line of this repository changing. 3.12.16 itself was not run here: its
+  chunked-read code is byte-identical to 3.12.13's, which was.
+
+  `tests/security/test_llm_transport.py` therefore counts the bytes the client reads
+  from its socket and asserts the ceiling on every interpreter, accepts either refusal
+  for the `-1` case, and proves the bound under chunked encoding with well-formed
+  oversized bodies that no interpreter refuses early. Measured with the loop's bound
+  removed: those cases fail on both kinds of interpreter. It is the `is_unspecified`
+  defect in a test: a rule written as a library's error text that a different build
+  words differently. Any assertion on a message that originates in the stdlib owes the
+  same check.
+
 **Residuals, stated rather than implied.** The batch embedding endpoint is not
 verified against a live Ollama server. Three paths stay outside the gate: the dashboard's
 Ollama status check (`dashboard/ollama_service.py`), a bare `GET` to `127.0.0.1` with no

@@ -405,6 +405,14 @@ All notable changes to this project. Versions correspond to git tags.
   later. `security/sbom/README.md`'s Python counts, already stale at 138, are corrected to the measured 140.
 
 ### Fixed
+- **The model transport's size-bound test no longer depends on the interpreter's error
+  wording.** `test_a_negative_chunk_size_does_not_lift_the_bound` failed on Ubuntu 24.04's
+  system Python (3.12.3) and passed in CI. Measured, the bound held on both: that
+  interpreter refuses a chunk size of `-1` after 8,192 bytes (a backported `http.client`
+  check, gh-150751), where 3.11.18, 3.12.13 and 3.13.18 hand the body over until the
+  transport's own bound stops it just past 1 MiB. The test now asserts the bytes read on
+  every interpreter and adds well-formed oversized chunked bodies. `agents/tools/llm.py`
+  changes in its docstring only; `AGENTS.md` §5 and `DESIGN.md` §11 record the measurement.
 - **`scripts/check_locks.py` compares a package `uv.lock` records at several versions in
   the environment the lock is for.** `uv.lock` can pin one package at different versions
   for different Python versions or platforms, and the checker kept only whichever entry
