@@ -579,6 +579,14 @@ def _urllib_transport(url: str, body: dict[str, object], timeout: float) -> dict
     around decode. The body is read by ``read1`` (``read(n)`` reads a ``-1`` chunk to
     EOF) to at most 64 KiB past :data:`MAX_RESPONSE_BYTES`, and a body short of its
     ``Content-Length`` is refused rather than parsed as complete.
+
+    The bound is this loop's and does not depend on what ``http.client`` makes of a
+    malformed chunk size, which differs by interpreter build. Measured on 2026-12-31
+    with a ``-1`` chunk ahead of 64 MiB: 3.11.18, 3.12.13 and 3.13.18 take the size as
+    a length and this loop stops at 1,052,160 to 1,056,662 bytes read ("exceeds");
+    Ubuntu's 3.12.3-1ubuntu0.19, which carries the chunk-size validation of gh-150751,
+    raises ``IncompleteRead`` after 8,192 bytes ("request failed"). Both are
+    ``ValidationError``; only the wording differs, so nothing may match on it.
     """
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})  # noqa: S310 - the gate built this URL from a parsed, authorized IP literal
