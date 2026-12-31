@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:a5bc9432-3b81-582e-9e2a-fe3f0af194eb",
+  "serialNumber": "urn:uuid:780287bd-4b2c-5e06-ada5-6ed30f2bd288",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-30T22:39:37Z",
+    "timestamp": "2026-12-30T23:09:43Z",
     "tools": {
       "components": [
         {
@@ -84,11 +84,11 @@
       "purl": "pkg:pypi/attrs@26.1.0"
     },
     {
-      "bom-ref": "pkg:pypi/authlib@1.9.12",
+      "bom-ref": "pkg:pypi/authlib@1.10.0",
       "name": "authlib",
       "type": "library",
-      "version": "1.9.12",
-      "purl": "pkg:pypi/authlib@1.9.12"
+      "version": "1.10.0",
+      "purl": "pkg:pypi/authlib@1.10.0"
     },
     {
       "bom-ref": "pkg:pypi/bandit@1.9.4",
@@ -784,11 +784,11 @@
       "purl": "pkg:pypi/pyyaml@6.0.5"
     },
     {
-      "bom-ref": "pkg:pypi/qdrant-client@1.20.1",
+      "bom-ref": "pkg:pypi/qdrant-client@1.21.0",
       "name": "qdrant-client",
       "type": "library",
-      "version": "1.20.1",
-      "purl": "pkg:pypi/qdrant-client@1.20.1"
+      "version": "1.21.0",
+      "purl": "pkg:pypi/qdrant-client@1.21.0"
     },
     {
       "bom-ref": "pkg:pypi/referencing@0.37.0",
@@ -805,11 +805,11 @@
       "purl": "pkg:pypi/regex@2026.5.9"
     },
     {
-      "bom-ref": "pkg:pypi/reportlab@5.1.3",
+      "bom-ref": "pkg:pypi/reportlab@5.2.0",
       "name": "reportlab",
       "type": "library",
-      "version": "5.1.3",
-      "purl": "pkg:pypi/reportlab@5.1.3"
+      "version": "5.2.0",
+      "purl": "pkg:pypi/reportlab@5.2.0"
     },
     {
       "bom-ref": "pkg:pypi/requests@2.34.2",
@@ -910,11 +910,11 @@
       "purl": "pkg:pypi/stevedore@5.8.0"
     },
     {
-      "bom-ref": "pkg:pypi/streamlit@1.68.0",
+      "bom-ref": "pkg:pypi/streamlit@1.69.0",
       "name": "streamlit",
       "type": "library",
-      "version": "1.68.0",
-      "purl": "pkg:pypi/streamlit@1.68.0"
+      "version": "1.69.0",
+      "purl": "pkg:pypi/streamlit@1.69.0"
     },
     {
       "bom-ref": "pkg:pypi/sympy@1.14.0",
@@ -1057,7 +1057,7 @@
           "ref": "pkg:pypi/pillow@13.0.0"
         }
       ],
-      "bom-ref": "BomRef.0606891276757886.5521288421656252",
+      "bom-ref": "BomRef.05101762315122216.5736011644440959",
       "description": "### Summary ImageMath's integer divide and modulo operators guard against a zero divisor but not against `INT32_MIN` divided by `-1`, which overflows and raises a hardware divide exception. A mode-`I` image carrying `INT32_MIN` is obtainable from a crafted TIFF, so an application that runs an ImageMath divide or modulo against a `-1` operand can be crashed.  ### Details The macros check only `v2 != 0`:  - `src/_imagingmath.c:86` for `DIV_I` - `src/_imagingmath.c:89` for `MOD_I` - `src/_imagingmath.c:125-126` instantiate them over `INT32`  `INT32_MIN % -1` and `INT32_MIN / -1` overflow and trap. Mode `I` (signed 32-bit) comes from a TIFF with `SampleFormat=2` and `BitsPerSample=32`:  - `src/PIL/TiffImagePlugin.py:198`  ### PoC ```python from PIL import Image, ImageMath  # Mode \"I\" holds signed 32-bit pixels and is producible from a crafted TIFF. a = Image.new(\"I\", (1, 1)); a.putpixel((0, 0), -2147483648)   # INT32_MIN b = Image.new(\"I\", (1, 1)); b.putpixel((0, 0), -1) ImageMath.lambda_eval(lambda args: args[\"a\"] % args[\"b\"], a=a, b=b) ```  Run it: ``` $ python 06_poc.py Floating point exception (core dumped) ```  Observed on a source build of commit `3e2ab96`.  Under AddressSanitizer: ``` ==ERROR: AddressSanitizer: FPE on unknown address (pc ... in mod_I)     #0 mod_I    src/_imagingmath.c:126     #1 _binop   src/_imagingmath.c:247 SUMMARY: AddressSanitizer: FPE src/_imagingmath.c:126 in mod_I ``` Line 126 is the `BINOP(mod_I, MOD_I, INT32)` instantiation of the `MOD_I` macro from line 89.  ### Impact CWE-190 leading to SIGFPE. Any application that performs an ImageMath divide or modulo with a `-1` operand on pixels from an untrusted mode-`I` image is crashed.",
       "id": "CVE-2026-137940",
       "recommendation": "Upgrade"
